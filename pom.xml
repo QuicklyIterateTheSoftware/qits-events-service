@@ -25,7 +25,7 @@
          monorepo and no parent to inherit from. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-events</artifactId>
-    <version>2026.1205.184828</version>
+    <version>2026.1205.201205</version>
     <packaging>pom</packaging>
     <name>qits-events</name>
 
