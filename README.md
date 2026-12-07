@@ -357,15 +357,45 @@ cannot be reached, the answer is 503, not 401.
 - `qits.ingress.idp.url`: the gate dials idp by its wire alias, like the oidc tenant (exception E1,
   qits-2160). Through the edge, the gate's key fetch would bring back the boot deadlock between the
   edge's catch-up and this service. Move it to the public name once idp is direct.
-- `qits.ingress.session-paths`: `/events/q/swagger-ui`, below it, and `/events/q/openapi`. The
-  landing app's Api Docs viewer frames swagger-ui with the browser's `qits-session` cookie and no
-  bearer, as the edge allowed. The session opens the page only; the API still needs a bearer. A
-  browser without a session is sent to idp's login page.
+- `qits.ingress.session-paths`: `/events/q/swagger-ui`, below it, and `/events/q/openapi`. A
+  person who opens swagger-ui in a browser holds the `qits-session` cookie and no bearer. The edge
+  lets that through only with a live session, and so does the gate. Nothing frames this page any
+  more: the landing app's docs reader renders the OpenAPI document from the docs store. The
+  session opens the page only; the API still needs a bearer. A browser without a session is sent
+  to idp's login page.
+- `quarkus.websockets-next.server.supported-subprotocols=qits.bearer`: a browser WebSocket signs
+  in by offering `qits.bearer, <token>`. The gate moves the token into `Authorization` and leaves
+  the marker, so the handshake must answer with it. Through the edge nothing changes: the edge
+  removes the marker before it proxies.
 - No anonymous paths: every other route already has `@RolesAllowed`.
 - No docker realm: this is not a registry.
 
-The live stream (`/events/api/stream`, SSE) and the socket (`/events/stream`) go through the gate
-like any route. The pact with qits-idp-service holds the gate's calls (`IdpConsumerPactTest`,
+**Who calls, and with what** (read from the callers' code, 2026-12-07). Through the edge, each
+arrives on 8080 as `Authorization: Bearer <JWT>`. After the cutover, each reaches 443 in its own
+form:
+
+| Caller | Address | Credential |
+| --- | --- | --- |
+| Every service's eventstream jar (Java): socket `/events/stream`, `PUT` and `GET /events/api/events` | `https://events.qits.<domain>` | `Bearer <client-credentials JWT>`, `qits:system` |
+| qits-edge private variant: the same calls | `http://<env>-qits-events:8080` | the same |
+| qits-eventstream-golib (qits-githost-goservice): `PUT` and `GET /events/api/events` | `QITS_EVENTS_URL`, else `https://events.qits.<domain>` | the same |
+| Landing app DomainEvents: SSE `/events/api/stream`, read with `fetch()` | `https://events.qits.<domain>` | `Bearer <person JWT>`, from the landing page's origin |
+| `qits events`, the checkout follower: SSE `/events/api/stream`, `GET /events/api/events` | `https://events.qits.<domain>` | agent container: `Bearer qits_tok_…`; workstation: `Bearer <person JWT>`; MCP service: the caller's JWT |
+| A person's browser on swagger-ui | `https://events.qits.<domain>` | `qits-session` cookie |
+
+`ingress/IngressCallersTest` runs each form through the gate and has the stream deliver an event:
+the socket with a service bearer on 8080 and 443, the landing app's SSE on both ports, the CLI's
+`qits_tok_` over TLS, the Go library's publish and read, and a browser socket with `qits.bearer`
+(and its refusal from a foreign page).
+
+**Known defect, qits-ingress-core 2026.1207.101150:** a WebSocket upgrade that arrives while this
+service still has to fetch idp's keys is refused: the first upgrade after a start, and the first
+after idp rotates its key. The gate resumes the request before the upgrade handler runs, and
+Vert.x then counts it as read ("Request has already been read"); the client gets no answer until
+its own timeout. A second dial gets through, because the keys are then held. The library must fix this before this service
+releases with `tls: wildcard`.
+
+The pact with qits-idp-service holds the gate's calls (`IdpConsumerPactTest`,
 `IngressIdpPactTest`). `ingress/DirectIngressTest` proves the rest with a mock idp, and
 `ingress/EdgeModeIngressTest` that nothing changes without the certificate.
 
