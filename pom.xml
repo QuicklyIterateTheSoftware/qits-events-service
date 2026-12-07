@@ -60,7 +60,6 @@
              retired by this ticket — qits-ci-service's pin above replaces its old one outright, and
              qits-projects-service's pin below replaces its placeholder. -->
         <qits.ci-service-pacts-qits-events-service.version>2026.1204.164551</qits.ci-service-pacts-qits-events-service.version>
-        <qits.githost-service-pacts-qits-events-service.version>2026.1204.144713</qits.githost-service-pacts-qits-events-service.version>
         <qits.deployments-service-pacts-qits-events-service.version>2026.1204.173033</qits.deployments-service-pacts-qits-events-service.version>
         <qits.edge-service-pacts-qits-events-service.version>2026.1204.143556</qits.edge-service-pacts-qits-events-service.version>
         <qits.maintenance-service-pacts-qits-events-service.version>2026.1205.192904</qits.maintenance-service-pacts-qits-events-service.version>
@@ -218,12 +217,6 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-ci-service-pacts-qits-events-service</artifactId>
                 <version>${qits.ci-service-pacts-qits-events-service.version}</version>
-            </dependency>
-            <dependency>
-                <!-- Same as above: qits-githost-service's pact against this provider. -->
-                <groupId>${project.groupId}</groupId>
-                <artifactId>qits-githost-service-pacts-qits-events-service</artifactId>
-                <version>${qits.githost-service-pacts-qits-events-service.version}</version>
             </dependency>
             <dependency>
                 <!-- Same as above: qits-deployments-service's pact against this provider. -->

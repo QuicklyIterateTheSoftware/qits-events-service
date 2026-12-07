@@ -174,12 +174,6 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <!-- Same as above: qits-githost-service's pact against this provider. -->
-            <groupId>${project.groupId}</groupId>
-            <artifactId>qits-githost-service-pacts-qits-events-service</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <!-- Same as above: qits-deployments-service's pact against this provider. -->
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-deployments-service-pacts-qits-events-service</artifactId>
