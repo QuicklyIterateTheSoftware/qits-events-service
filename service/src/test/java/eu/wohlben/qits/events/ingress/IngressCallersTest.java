@@ -78,21 +78,9 @@ class IngressCallersTest {
   @TestHTTPResource(value = "/", tls = true)
   URL tls;
 
-  /**
-   * Both key sets warm: the gate's and this service's own oidc tenant's. A WebSocket upgrade that
-   * arrives while either still has to fetch idp's keys (the first after a start, or after a key
-   * rotation) is refused today: the gate resumes the request before the upgrade handler runs, and
-   * Vert.x then counts it as read. That is qits-ingress-core's to fix; these tests are about the
-   * credential forms.
-   */
   @BeforeEach
-  void freshIdpAndWarmKeys() {
+  void freshIdp() {
     idp.reset();
-    given()
-        .header("Authorization", "Bearer " + serviceJwt())
-        .get("/events/api/events")
-        .then()
-        .statusCode(200);
   }
 
   @Test

@@ -386,14 +386,8 @@ form:
 `ingress/IngressCallersTest` runs each form through the gate and has the stream deliver an event:
 the socket with a service bearer on 8080 and 443, the landing app's SSE on both ports, the CLI's
 `qits_tok_` over TLS, the Go library's publish and read, and a browser socket with `qits.bearer`
-(and its refusal from a foreign page).
-
-**Known defect, qits-ingress-core 2026.1207.101150:** a WebSocket upgrade that arrives while this
-service still has to fetch idp's keys is refused: the first upgrade after a start, and the first
-after idp rotates its key. The gate resumes the request before the upgrade handler runs, and
-Vert.x then counts it as read ("Request has already been read"); the client gets no answer until
-its own timeout. A second dial gets through, because the keys are then held. The library must fix this before this service
-releases with `tls: wildcard`.
+(and its refusal from a foreign page). `ingress/ColdUpgradeTest` makes the jar's socket the first
+request after a start, while this service still has to fetch idp's keys, on 8080 and on 443.
 
 The pact with qits-idp-service holds the gate's calls (`IdpConsumerPactTest`,
 `IngressIdpPactTest`). `ingress/DirectIngressTest` proves the rest with a mock idp, and
