@@ -18,7 +18,9 @@ import org.junit.jupiter.api.Test;
  * pacted rows of {@link IdpConsumerPactTest#PACT}: quarkus-oidc's JWKS fetch against
  * qits-idp-service (discovery is off since qits-2160), and the client-credentials mint of its named
  * client {@code qits} (epic qits-428), whose one reader is qits-telemetry-core — a library, outside the packages this guard
- * imports, that attaches the token to every OTLP export to qits-observability. No class of this
+ * imports, that attaches the token to every OTLP export to qits-observability. qits-ingress-core,
+ * also a library, adds the direct-ingress gate's idp calls (qits-3260), pacted the same way. No
+ * class of this
  * repository's own touches the client, and there is no MicroProfile REST client here. {@link
  * eu.wohlben.qits.events.ArchRulesTest} already guards the one mechanism a hand-rolled outbound call
  * would use that it can see ({@code java.net.http.HttpClient}, through qits-arch-rules'

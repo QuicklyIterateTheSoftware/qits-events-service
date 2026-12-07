@@ -92,6 +92,14 @@
             <artifactId>qits-http-core</artifactId>
         </dependency>
         <dependency>
+            <!-- Direct ingress (qits-3260): TLS on 443, the gate, CORS and 421 when the deployer
+                 hands over the certificate for `tls: wildcard`. Adding it changes nothing: the
+                 library turns it on at run time only when QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE
+                 are set. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-ingress-core</artifactId>
+        </dependency>
+        <dependency>
             <!-- Ids.newId(): mints EventStreamResource's "sse-" connection id (qits-2910). -->
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-id-core</artifactId>
@@ -159,6 +167,20 @@
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-idp-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- MockIdp: the idp the direct-ingress gate checks against in ingress/ tests. There is
+                 no bypass. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-service-mock</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Test certificates for the TLS listener (ingress/TlsFiles). Version from the Quarkus
+                 BOM. -->
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

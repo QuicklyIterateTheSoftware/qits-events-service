@@ -102,6 +102,13 @@
              metrics reach qits-observability at its edge host. Published by
              qits-integrations-quarkus, like qits-http-core above. -->
         <qits.telemetry-core.version>2026.1106.507</qits.telemetry-core.version>
+        <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate (`tls:
+             wildcard`), the gate the edge ran in front of this service, and CORS. Off until the
+             deployer hands over the certificate; the library decides that at run time. -->
+        <qits.ingress-core.version>2026.1207.101150</qits.ingress-core.version>
+        <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release
+             publishes only the modules that changed. -->
+        <qits.service-mock.version>2026.1130.221817</qits.service-mock.version>
         <!-- The user-story framework (TEST SCOPE ONLY). The story catalogue lives in
              service/src/test/java/…/events/stories/ (plus EventBusBootstrapIT beside the API it
              tells), so a `mvn verify -DskipITs=false -Dit.test=<the classes>` regenerates
@@ -117,7 +124,8 @@
              because their stories are about a service they DIAL; this one dials nobody. qits-events
              is the far side of every interaction on the platform, so the stories' counterparties are
              a real HTTP client and a real websocket client in the test JVM, and a mock would be a
-             stand-in for nothing. -->
+             stand-in for nothing. (The direct-ingress tests use qits-service-mock's MockIdp, pinned
+             above, because the gate checks against idp; no story does.) -->
         <qits.userflows.version>2026.1106.205</qits.userflows.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
@@ -173,8 +181,12 @@
              the embedded postgres and the jacoco agent JAVA_TOOL_OPTIONS adds) does not have:
              the suite's @QuarkusTest profile restarts each load the application again, the heap
              grows into the host-sized default instead of being collected, and the step is
-             OOM-killed (exit 137). Bounded, the fork peaks well inside the cap. -->
-        <test-jvm-memory.argLine>-Xmx1024m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=192m</test-jvm-memory.argLine>
+             OOM-killed (exit 137). Bounded, the fork peaks well inside the cap.
+             Metaspace is 1024m, not 768m (qits-3260): every @TestProfile is one more application
+             start, about 125 MB of metaspace that is never given back, and the direct-ingress
+             profile was one too many for 768m ("OutOfMemoryError: Metaspace" in the last profile).
+             Heap 1g + metaspace 1g + code cache 192m still leaves room under the 4g step cap. -->
+        <test-jvm-memory.argLine>-Xmx1024m -XX:MaxMetaspaceSize=1024m -XX:ReservedCodeCacheSize=192m</test-jvm-memory.argLine>
     </properties>
 
     <dependencyManagement>
@@ -399,6 +411,18 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-telemetry-core</artifactId>
                 <version>${qits.telemetry-core.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Direct ingress (qits-3260). Compile scope in `service` only. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-ingress-core</artifactId>
+                <version>${qits.ingress-core.version}</version>
+            </dependency>
+            <dependency>
+                <!-- MockIdp: the idp the gate's tests check against. Test scope in `service`. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-service-mock</artifactId>
+                <version>${qits.service-mock.version}</version>
             </dependency>
             <dependency>
                 <!-- The userflow framework. Test scope, in `service/` only: the stories run against

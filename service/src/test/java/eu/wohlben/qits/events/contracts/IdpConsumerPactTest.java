@@ -35,6 +35,10 @@ import org.junit.jupiter.api.Test;
  *
  * <p>The JWKS row's call reads the answer the way quarkus-oidc does: the keys as a jose4j {@link
  * JsonWebKeySet}.
+ *
+ * <p>The other rows are qits-ingress-core's (qits-3260), made only with {@code tls: wildcard}: the
+ * gate's discovery read, its Basic grant, its token introspection and the session gate's
+ * introspection. {@link IngressIdpPactTest} runs them through the library.
  */
 class IdpConsumerPactTest {
 
@@ -62,7 +66,74 @@ class IdpConsumerPactTest {
           .header("Authorization", "{authorization}")
           .consumes("access_token", "expires_in");
 
-  static final ConsumerPact PACT = ConsumerPact.of(CONSUMER, IDP, JWKS, MINT);
+  /**
+   * The direct-ingress gate's calls (qits-ingress-core, qits-3260), made only with {@code tls:
+   * wildcard}. {@link IngressIdpPactTest} makes them with the library's own {@code IdpCalls}.
+   * The gate reads the discovery document for the key set's path, then fetches {@link #JWKS} on
+   * the dial origin.
+   */
+  static final GoldenInteraction GATE_DISCOVERY =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (the first bearer JWT)"),
+              STATE,
+              "getOpenIdConfiguration")
+          .consumes("issuer", "jwks_uri");
+
+  /** A caller's Basic client id and secret, relayed as it came to {@code POST /idp/token}. */
+  static final GoldenInteraction GRANT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a Basic client id and secret)"),
+              "a service client with the system role",
+              "issueToken")
+          .header("Authorization", "{authorization}")
+          .consumes("access_token");
+
+  /** A {@code qits_tok_} value, asked about with this service's own client. */
+  static final GoldenInteraction INTROSPECT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a qits_tok_ value)"),
+              "a commissioned token",
+              "introspectToken")
+          .header("Authorization", "{authorization}")
+          .consumes("accessToken", "expiresIn");
+
+  /** idp's refusal of a deleted token: only the status is read. */
+  static final GoldenInteraction INTROSPECT_REFUSED =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a deleted qits_tok_ value)"),
+              "a commissioned token that was deleted",
+              "introspectToken")
+          .header("Authorization", "{authorization}");
+
+  /** A browser's session cookie on the API document (the session paths). */
+  static final GoldenInteraction SESSION =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's session gate (a session cookie)"),
+              "a signed-in person",
+              "introspectSession")
+          .header("Authorization", "{authorization}")
+          .consumes("userId", "expiresAt");
+
+  /** idp's answer for a session it does not know: only the status is read. */
+  static final GoldenInteraction SESSION_REFUSED =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's session gate (an unknown cookie)"),
+              "no session with the given token",
+              "introspectSession")
+          .header("Authorization", "{authorization}");
+
+  static final ConsumerPact PACT =
+      ConsumerPact.of(
+          CONSUMER,
+          IDP,
+          JWKS,
+          MINT,
+          GATE_DISCOVERY,
+          GRANT,
+          INTROSPECT,
+          INTROSPECT_REFUSED,
+          SESSION,
+          SESSION_REFUSED);
 
   private static final HttpClient HTTP = HttpClient.newHttpClient();
 

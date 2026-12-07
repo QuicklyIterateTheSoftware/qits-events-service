@@ -332,6 +332,48 @@ Nothing on `qits-net` calls it: the public edge reads no events (qits-2773). A d
 tunnel cannot read the bus. Revert: delete the `exposure:` line; the service and its database move
 back to the public side, and the edge variants must go back to the public name.
 
+## Direct ingress
+
+The service takes over what the edge does for it, with `qits-ingress-core` (qits-3260), so that
+later it can be reached without the edge. It is in its adoption step: the edge still owns
+`events.qits.<domain>`.
+
+| `deployments.yml` | What happens |
+| --- | --- |
+| no `tls` key | As before: plain HTTP on 8080, no gate. The edge does TLS, credentials and CORS. |
+| `tls: wildcard` (now) | The deployer hands over the platform certificate (swarm secrets) and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. The library then turns on, at run time: TLS on 443, the gate on 443 and 8080, CORS for https pages under the domain (with credentials) and loopback pages (without), 421 for a TLS request to a name other than `events.qits.<domain>`, and a 5 s shutdown delay. A renewal redeploys the service (`certificate_reload: restart`). The edge still proxies to 8080 with the caller's bearer, which the gate accepts. |
+| `tls: wildcard` and `ingress: direct` | The cutover, a later release: qits-dns points the name at the service. Nothing changes inside the service. |
+
+**What the gate accepts** (the same as the edge): `Bearer <JWT>` with audience `qits-platform`,
+`Bearer qits_tok_…` or `Basic <any>:qits_tok_…` (introspected at idp with this service's own idp
+client), `Basic oauth2:<JWT>`, and `Basic <client id>:<secret>` (spent at idp as a
+`client_credentials` grant). It hands each on as `Authorization: Bearer <JWT>`, and `quarkus-oidc`
+and `@RolesAllowed` decide as before. Without a credential only `/events/q/health/*` answers. A
+refusal is 401 with `WWW-Authenticate: Bearer realm="<host>"`, then `Basic realm="<host>"`. If idp
+cannot be reached, the answer is 503, not 401.
+
+**What this service declares, and why** (`application.properties`):
+
+- `qits.ingress.idp.url`: the gate dials idp by its wire alias, like the oidc tenant (exception E1,
+  qits-2160). Through the edge, the gate's key fetch would bring back the boot deadlock between the
+  edge's catch-up and this service. Move it to the public name once idp is direct.
+- `qits.ingress.session-paths`: `/events/q/swagger-ui`, below it, and `/events/q/openapi`. The
+  landing app's Api Docs viewer frames swagger-ui with the browser's `qits-session` cookie and no
+  bearer, as the edge allowed. The session opens the page only; the API still needs a bearer. A
+  browser without a session is sent to idp's login page.
+- No anonymous paths: every other route already has `@RolesAllowed`.
+- No docker realm: this is not a registry.
+
+The live stream (`/events/api/stream`, SSE) and the socket (`/events/stream`) go through the gate
+like any route. The pact with qits-idp-service holds the gate's calls (`IdpConsumerPactTest`,
+`IngressIdpPactTest`). `ingress/DirectIngressTest` proves the rest with a mock idp, and
+`ingress/EdgeModeIngressTest` that nothing changes without the certificate.
+
+**Settings that turn parts off without a release** (`qits deployments settings set`, applied on the
+next deploy): `QITS_INGRESS_TLS_ENABLED=false` turns off everything above even with the
+certificate handed over; `QITS_INGRESS_AUTH_ENABLED=false` turns off the gate and the session
+paths with it; `QITS_INGRESS_CORS_ENABLED=false` turns off CORS.
+
 ## Configuration
 
 The `events` jar ships its defaults at ordinal 100
@@ -363,17 +405,13 @@ same refuse-to-boot stance the siblings take.
 
 ## Authentication
 
-Two ways in, and `@RolesAllowed` decides for both:
+Every API route needs a bearer, and `@RolesAllowed` decides. `quarkus-oidc` validates the
+token: audience `qits-platform`, roles from its `groups` claim, keys from idp's wire alias
+(exception E1, `application.properties`). A request without one is anonymous, and every protected
+route refuses it with 401. No `X-Qits-*` header names a caller (qits-1338). See `AGENTS.md`.
 
-- **Forward-auth headers.** The edge turns a browser session into `X-Qits-User` /
-  `X-Qits-Roles`. In-network callers on `qits-private` send the same two headers themselves, with no
-  token. qits-auth-core's `ForwardAuthMechanism` reads them.
-- **A person's bearer token.** A person's command-line tool calls through the edge with that
-  person's token. The edge strips forward-auth headers from such a request, so `quarkus-oidc`
-  validates the token instead, and its `groups` claim becomes the roles.
-
-A request with neither is anonymous, and every protected route refuses it with 401. See
-`AGENTS.md`.
+Behind the edge, the edge turns every credential form into a bearer first. With direct ingress the
+service does that itself; see "Direct ingress".
 
 `qits:admin-agent` — an admin workspace's agent (qits-628 follow-up) — is admitted wherever
 `qits:admin` is. `qits:desk` — the delivery desk's token (qits-1596) — is admitted wherever

@@ -168,7 +168,10 @@ RUN chmod +x /work/qits-events
 # AccessDeniedException instead of on the config error. The store is another container's now: this
 # service writes nothing to disk that outlives it, so there is no volume to own and none to back up.
 
-EXPOSE 8080
+# 443 is served only with `tls: wildcard` (qits-3260, the README's "Direct ingress"). uid 1001 binds
+# it with no capability: Docker sets net.ipv4.ip_unprivileged_port_start=0 in every container with
+# its own network namespace, swarm tasks included.
+EXPOSE 8080 443
 USER 1001
 
 # Everything this service serves hangs off /events — /events/api/*, /events/q/*, /events/stream — because

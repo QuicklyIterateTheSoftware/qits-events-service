@@ -54,7 +54,8 @@ class IdpTokenMintPactTest {
   static final String PORT_PROPERTY = "qits.events.contract.idp-mock-port";
 
   /**
-   * The {@code qits} client on, as the state's own caller, against the mock server. The id and
+   * The {@code qits} client on, as the state's own caller, against the mock server, and
+   * qits-ingress-core's idp calls pointed at the same server ({@link IngressIdpPactTest}). The id and
    * secret are the Basic pair {@link IdpConsumerPactTest#MINT}'s state hands the request, decoded,
    * so the client sends exactly what the pact row expects.
    */
@@ -69,7 +70,15 @@ class IdpTokenMintPactTest {
           "quarkus.oidc-client.qits.client-enabled", "true",
           "quarkus.oidc-client.qits.auth-server-url", "http://127.0.0.1:" + port() + "/idp",
           "quarkus.oidc-client.qits.client-id", pair[0],
-          "quarkus.oidc-client.qits.credentials.secret", pair[1]);
+          "quarkus.oidc-client.qits.credentials.secret", pair[1],
+          // qits-ingress-core's idp calls (IngressIdpPactTest), at the same mock server with the
+          // same client. One profile for both, so the suite starts one application less: each
+          // start costs metaspace the test JVM's bound has little of to spare.
+          "qits.ingress.idp.url", "http://127.0.0.1:" + port() + "/idp",
+          "qits.ingress.idp.issuer", "http://127.0.0.1:" + port(),
+          "qits.ingress.idp.client-id", pair[0],
+          "qits.ingress.idp.client-secret", pair[1],
+          "qits.ingress.idp.retry-window", "0s");
     }
   }
 
