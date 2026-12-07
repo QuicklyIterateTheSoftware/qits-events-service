@@ -80,7 +80,7 @@
         <qits.observability-service-pacts-qits-events-service.version>2026.1204.142638</qits.observability-service-pacts-qits-events-service.version>
         <qits.githost-goservice-pacts-qits-events-service.version>2026.1206.232640</qits.githost-goservice-pacts-qits-events-service.version>
         <qits.artifacts-service-pacts-qits-events-service.version>2026.1206.133949</qits.artifacts-service-pacts-qits-events-service.version>
-        <qits.dns-service-pacts-qits-events-service.version>2026.1207.2924</qits.dns-service-pacts-qits-events-service.version>
+        <qits.dns-service-pacts-qits-events-service.version>2026.1207.61229</qits.dns-service-pacts-qits-events-service.version>
         <!-- THE PLATFORM'S OWN MAVEN REPOSITORY, and this repo's first two artifacts from it:
              qits-db-core (PatientPgDriver, which the events datasource opens every connection
              through, and DbRetry.inNewTx, which the two write paths run in) and qits-arch-rules
