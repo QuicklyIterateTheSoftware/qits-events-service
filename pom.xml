@@ -76,7 +76,7 @@
         <qits.landing-app-pacts-qits-events-service.version>2026.1201.111421</qits.landing-app-pacts-qits-events-service.version>
         <qits.idp-service-pacts-qits-events-service.version>2026.1207.92354</qits.idp-service-pacts-qits-events-service.version>
         <qits.network-access-service-pacts-qits-events-service.version>2026.1207.90512</qits.network-access-service-pacts-qits-events-service.version>
-        <qits.agents-service-pacts-qits-events-service.version>2026.1206.230209</qits.agents-service-pacts-qits-events-service.version>
+        <qits.agents-service-pacts-qits-events-service.version>2026.1207.152427</qits.agents-service-pacts-qits-events-service.version>
         <qits.observability-service-pacts-qits-events-service.version>2026.1207.93058</qits.observability-service-pacts-qits-events-service.version>
         <qits.githost-goservice-pacts-qits-events-service.version>2026.1206.232640</qits.githost-goservice-pacts-qits-events-service.version>
         <qits.artifacts-service-pacts-qits-events-service.version>2026.1206.133949</qits.artifacts-service-pacts-qits-events-service.version>
@@ -106,7 +106,7 @@
         <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate (`tls:
              wildcard`), the gate the edge ran in front of this service, and CORS. Off until the
              deployer hands over the certificate; the library decides that at run time. -->
-        <qits.ingress-core.version>2026.1207.142809</qits.ingress-core.version>
+        <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
         <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release
              publishes only the modules that changed. -->
         <qits.service-mock.version>2026.1130.221817</qits.service-mock.version>
