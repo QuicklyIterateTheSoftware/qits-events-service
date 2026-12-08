@@ -61,11 +61,11 @@
              qits-projects-service's pin below replaces its placeholder. -->
         <qits.ci-service-pacts-qits-events-service.version>2026.1207.95501</qits.ci-service-pacts-qits-events-service.version>
         <qits.deployments-service-pacts-qits-events-service.version>2026.1207.125343</qits.deployments-service-pacts-qits-events-service.version>
-        <qits.edge-service-pacts-qits-events-service.version>2026.1207.141229</qits.edge-service-pacts-qits-events-service.version>
+        <qits.edge-service-pacts-qits-events-service.version>2026.1207.183731</qits.edge-service-pacts-qits-events-service.version>
         <qits.maintenance-service-pacts-qits-events-service.version>2026.1207.100020</qits.maintenance-service-pacts-qits-events-service.version>
-        <qits.orchestrator-service-pacts-qits-events-service.version>2026.1205.175353</qits.orchestrator-service-pacts-qits-events-service.version>
+        <qits.orchestrator-service-pacts-qits-events-service.version>2026.1207.203100</qits.orchestrator-service-pacts-qits-events-service.version>
         <qits.projects-service-pacts-qits-events-service.version>2026.1207.122702</qits.projects-service-pacts-qits-events-service.version>
-        <qits.workspaces-service-pacts-qits-events-service.version>2026.1204.194527</qits.workspaces-service-pacts-qits-events-service.version>
+        <qits.workspaces-service-pacts-qits-events-service.version>2026.1207.200055</qits.workspaces-service-pacts-qits-events-service.version>
         <!-- The two CLIs (ticket qits-1149) call this provider themselves, not through the library,
              so each jar carries the CLI's own `pacts/<cli>_qits-events-service.json` (both still
              committed on their mains, checked 2026-10-19): qits-bootstrap-cli's head poll and the
@@ -78,10 +78,12 @@
         <qits.network-access-service-pacts-qits-events-service.version>2026.1207.90512</qits.network-access-service-pacts-qits-events-service.version>
         <qits.agents-service-pacts-qits-events-service.version>2026.1207.152427</qits.agents-service-pacts-qits-events-service.version>
         <qits.observability-service-pacts-qits-events-service.version>2026.1207.93058</qits.observability-service-pacts-qits-events-service.version>
-        <qits.githost-goservice-pacts-qits-events-service.version>2026.1206.232640</qits.githost-goservice-pacts-qits-events-service.version>
-        <qits.artifacts-service-pacts-qits-events-service.version>2026.1206.133949</qits.artifacts-service-pacts-qits-events-service.version>
+        <qits.githost-goservice-pacts-qits-events-service.version>2026.1207.223017</qits.githost-goservice-pacts-qits-events-service.version>
+        <qits.artifacts-service-pacts-qits-events-service.version>2026.1207.184103</qits.artifacts-service-pacts-qits-events-service.version>
         <qits.dns-service-pacts-qits-events-service.version>2026.1207.61229</qits.dns-service-pacts-qits-events-service.version>
-        <qits.workspaces-goservice-pacts-qits-events-service.version>2026.1207.151336</qits.workspaces-goservice-pacts-qits-events-service.version>
+        <qits.workspaces-goservice-pacts-qits-events-service.version>2026.1207.165027</qits.workspaces-goservice-pacts-qits-events-service.version>
+        <qits.projects-goservice-pacts-qits-events-service.version>2026.1207.214442</qits.projects-goservice-pacts-qits-events-service.version>
+        <qits.release-service-pacts-qits-events-service.version>2026.1207.184801</qits.release-service-pacts-qits-events-service.version>
         <!-- THE PLATFORM'S OWN MAVEN REPOSITORY, and this repo's first two artifacts from it:
              qits-db-core (PatientPgDriver, which the events datasource opens every connection
              through, and DbRetry.inNewTx, which the two write paths run in) and qits-arch-rules
@@ -335,6 +337,18 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-workspaces-goservice-pacts-qits-events-service</artifactId>
                 <version>${qits.workspaces-goservice-pacts-qits-events-service.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Same as above: qits-platform-access-cli's own pact against this provider. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-projects-goservice-pacts-qits-events-service</artifactId>
+                <version>${qits.projects-goservice-pacts-qits-events-service.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Same as above: qits-platform-access-cli's own pact against this provider. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-release-service-pacts-qits-events-service</artifactId>
+                <version>${qits.release-service-pacts-qits-events-service.version}</version>
             </dependency>
             <dependency>
                 <!-- Which postgres the embedded binaries ARE — 18.4.0, the tag the platform's own
