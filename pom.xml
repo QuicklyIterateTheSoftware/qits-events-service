@@ -65,7 +65,6 @@
         <qits.maintenance-service-pacts-qits-events-service.version>2026.1207.100020</qits.maintenance-service-pacts-qits-events-service.version>
         <qits.orchestrator-service-pacts-qits-events-service.version>2026.1207.203100</qits.orchestrator-service-pacts-qits-events-service.version>
         <qits.projects-service-pacts-qits-events-service.version>2026.1207.122702</qits.projects-service-pacts-qits-events-service.version>
-        <qits.workspaces-service-pacts-qits-events-service.version>2026.1207.200055</qits.workspaces-service-pacts-qits-events-service.version>
         <!-- The two CLIs (ticket qits-1149) call this provider themselves, not through the library,
              so each jar carries the CLI's own `pacts/<cli>_qits-events-service.json` (both still
              committed on their mains, checked 2026-10-19): qits-bootstrap-cli's head poll and the
@@ -263,13 +262,6 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-projects-service-pacts-qits-events-service</artifactId>
                 <version>${qits.projects-service-pacts-qits-events-service.version}</version>
-            </dependency>
-            <dependency>
-                <!-- Same as above: qits-workspaces-service's pact against this provider — the ninth
-                     and last consumer pinned by ticket qits-1163. -->
-                <groupId>${project.groupId}</groupId>
-                <artifactId>qits-workspaces-service-pacts-qits-events-service</artifactId>
-                <version>${qits.workspaces-service-pacts-qits-events-service.version}</version>
             </dependency>
             <dependency>
                 <!-- qits-bootstrap-cli's own pact against this provider (ticket qits-1149):
