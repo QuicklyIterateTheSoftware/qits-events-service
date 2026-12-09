@@ -1,6 +1,9 @@
 package eu.wohlben.qits.events.stream;
 
+import io.quarkus.websockets.next.CloseReason;
 import io.quarkus.websockets.next.WebSocketConnection;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.jboss.logging.Logger;
 
 /**
@@ -17,15 +20,43 @@ import org.jboss.logging.Logger;
  * <p>{@code eventId} is ignored, and that is the contract rather than an omission: this transport's
  * frame <em>is</em> the envelope, so the id is already in the bytes being written. Writing it a
  * second time would be a second place for one value to be read from.
+ *
+ * <p><b>The backlog is bounded (qits-3599).</b> A write that was handed over but has not reached the
+ * socket yet sits in this process: netty's outbound buffer, and with TLS the engine's queue in
+ * front of it. A reader that stops reading (a stalled client or a half-open connection) used to
+ * keep every frame it was owed. One paused subscriber on {@code *} held +46 MiB of heap for 10 000
+ * frames of 4 KiB, and that grows with the bus for as long as the connection lives. Each frame's
+ * size (its length in chars, which is close enough to its UTF-8 bytes for a bound) is counted
+ * when it is handed over and uncounted when the write completes or fails. A frame that would take
+ * the count past {@link #maxPending} is not written. The connection is closed instead, once, with
+ * {@link #OVERFLOW} ({@code 1013 Try Again Later}), and {@link #isOpen()} answers false from then
+ * on, so the fan-out forgets it on the next push. Nothing is dropped silently: the subscriber
+ * sees the close, redials and catches up from its cursor on {@code /events/api/events}. That is
+ * what the eventstream jar does on every close.
  */
 final class WebSocketSink implements EventStreamSink {
 
   private static final Logger LOG = Logger.getLogger(WebSocketSink.class);
 
+  /** Why an overflowing reader is closed: retry later, and catch up from the log when you do. */
+  static final CloseReason OVERFLOW =
+      new CloseReason(
+          1013, "event stream backlog over its bound; reconnect and catch up from /events/api/events");
+
   private final WebSocketConnection connection;
 
-  WebSocketSink(WebSocketConnection connection) {
+  /** The most chars of frames this reader may owe at once before it is closed. */
+  private final long maxPending;
+
+  /** Chars of frames handed to the connection and not yet written or failed. */
+  private final AtomicLong pending = new AtomicLong();
+
+  /** Set once, by the frame that overflowed: the close is sent at most once. */
+  private final AtomicBoolean overflowed = new AtomicBoolean();
+
+  WebSocketSink(WebSocketConnection connection, long maxPending) {
     this.connection = connection;
+    this.maxPending = maxPending;
   }
 
   @Override
@@ -35,19 +66,54 @@ final class WebSocketSink implements EventStreamSink {
 
   @Override
   public boolean isOpen() {
-    return connection.isOpen();
+    return !overflowed.get() && connection.isOpen();
+  }
+
+  /** Chars of frames owed right now; a seam for the suite. */
+  long pending() {
+    return pending.get();
   }
 
   @Override
   public void send(String eventId, String frame) {
+    if (overflowed.get()) {
+      return;
+    }
+    long size = frame.length();
+    if (pending.addAndGet(size) > maxPending) {
+      pending.addAndGet(-size);
+      overflow();
+      return;
+    }
     connection
         .sendText(frame)
         .subscribe()
         .with(
-            sent -> {},
+            sent -> pending.addAndGet(-size),
+            failure -> {
+              pending.addAndGet(-size);
+              LOG.debugf(
+                  "Dropped a stream frame for connection %s: %s",
+                  connection.id(), failure.getMessage());
+            });
+  }
+
+  private void overflow() {
+    if (!overflowed.compareAndSet(false, true)) {
+      return;
+    }
+    LOG.warnf(
+        "Stream connection %s owes %d chars of frames, past the %d bound: closing it so it"
+            + " reconnects and catches up",
+        connection.id(), pending.get(), maxPending);
+    connection
+        .close(OVERFLOW)
+        .subscribe()
+        .with(
+            closed -> {},
             failure ->
                 LOG.debugf(
-                    "Dropped a stream frame for connection %s: %s",
+                    "Could not close overflowing stream connection %s: %s",
                     connection.id(), failure.getMessage()));
   }
 }
