@@ -6,7 +6,6 @@ import io.quarkus.websockets.next.OnTextMessage;
 import io.quarkus.websockets.next.WebSocket;
 import io.quarkus.websockets.next.WebSocketConnection;
 import jakarta.inject.Inject;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * The way out of the event log: a connection listens here and is pushed every newly created event
@@ -49,19 +48,13 @@ public class EventStreamSocket {
 
   @Inject EventStreamSubscriptions subscriptions;
 
-  /**
-   * The most a subscriber may owe in frames, in chars, before it is closed with 1013 and left to
-   * catch up from the log (qits-3599, {@link WebSocketSink}). 1 MiB is about 1300 frames of the
-   * bus's average 0.8 KiB, about an hour of traffic, so a reader that is merely slow for a
-   * moment never meets it. At 1 MiB per stalled reader, a stalled reader can no longer cost the
-   * heap more than that.
-   */
-  @ConfigProperty(name = "qits.events.stream.max-pending-chars", defaultValue = "1048576")
-  long maxPendingChars;
-
   @OnOpen
   public void onOpen(WebSocketConnection connection) {
-    subscriptions.opened(new WebSocketSink(connection, maxPendingChars));
+    subscriptions.opened(
+        new WebSocketSink(
+            connection,
+            subscriptions.maxPendingBytes(),
+            subscriptions.pendingCounter(WebSocketSink.TRANSPORT)));
   }
 
   @OnTextMessage

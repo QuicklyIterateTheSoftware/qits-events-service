@@ -3,14 +3,26 @@ package eu.wohlben.qits.events.stream;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.events.dto.EventCreated;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.TransactionPhase;
 import jakarta.inject.Inject;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
@@ -46,7 +58,122 @@ public class EventStreamSubscriptions {
 
   @Inject ObjectMapper objectMapper;
 
+  /**
+   * The most UTF-8 bytes one reader may owe, on either transport, before it is ended and left to
+   * catch up from the log (qits-3599, qits-3652). 1 MiB is about 1300 frames of the bus's average
+   * 0.8 KiB, about an hour of traffic, so a reader that is merely slow for a moment never meets it.
+   */
+  @ConfigProperty(name = "qits.events.stream.max-pending-bytes", defaultValue = "1048576")
+  long maxPendingBytes;
+
+  /**
+   * The most every reader's backlog together may hold (qits-3652). Past it the largest backlog is
+   * shed first. 32 MiB against a 256 MiB heap whose live set is about 25 MiB: N stalled readers
+   * at the per-reader bound can no longer cost N MiB.
+   */
+  @ConfigProperty(name = "qits.events.stream.max-total-pending-bytes", defaultValue = "33554432")
+  long maxTotalPendingBytes;
+
+  /**
+   * How many created events may wait for the fan-out thread. It drains them without blocking, so
+   * the queue is empty in practice; when it is not, the process is in trouble, and every reader is
+   * shed rather than the queue growing.
+   */
+  static final int FAN_OUT_QUEUE = 1024;
+
+  /** UTF-8 bytes owed per transport, the shed readers' included, for the gauge. */
+  private final Map<String, AtomicLong> pending =
+      Map.of(
+          WebSocketSink.TRANSPORT, new AtomicLong(), SseSink.TRANSPORT, new AtomicLong());
+
+  /**
+   * How long a reader with a backlog must have gone without a frame leaving before the global
+   * budget may shed it. A reader that keeps up still owes a few frames in flight during a burst;
+   * it is not what fills the heap, and shedding it would send healthy consumers into catch-up.
+   */
+  long stalledAfterNanos = TimeUnit.SECONDS.toNanos(1);
+
+  private ThreadPoolExecutor fanOutThread;
+
+  /**
+   * Re-checks the budget once a second. A stall becomes visible only with time, and a quiet bus
+   * runs no fan-out that would notice it.
+   */
+  private ScheduledExecutorService budgetTicker;
+
   private record Subscriber(EventStreamSink sink, Set<String> signatures) {}
+
+  /**
+   * One thread, so frames reach every reader in the order the events committed, and one bounded
+   * queue in front of it (qits-3652). The transaction hook hands an event over and returns.
+   */
+  @PostConstruct
+  void start() {
+    fanOutThread =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            0,
+            TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(FAN_OUT_QUEUE),
+            work -> {
+              Thread thread = new Thread(work, "qits-events-stream-fan-out");
+              thread.setDaemon(true);
+              return thread;
+            },
+            (work, executor) -> overloaded());
+    budgetTicker =
+        Executors.newSingleThreadScheduledExecutor(
+            work -> {
+              Thread thread = new Thread(work, "qits-events-stream-budget");
+              thread.setDaemon(true);
+              return thread;
+            });
+    budgetTicker.scheduleWithFixedDelay(
+        () -> {
+          if (backlogBytes() > maxTotalPendingBytes) {
+            fanOutThread.execute(this::holdBudget);
+          }
+        },
+        1,
+        1,
+        TimeUnit.SECONDS);
+  }
+
+  @PreDestroy
+  void stop() {
+    if (budgetTicker != null) {
+      budgetTicker.shutdownNow();
+    }
+    if (fanOutThread != null) {
+      fanOutThread.shutdownNow();
+    }
+  }
+
+  /** The per-reader bound in UTF-8 bytes, for the transports building their sinks. */
+  public long maxPendingBytes() {
+    return maxPendingBytes;
+  }
+
+  /**
+   * The running total of bytes owed on one transport. Public rather than package-private for the
+   * same reason as {@link #subscriberCountFor}: this bean is reached through its client proxy.
+   */
+  public AtomicLong pendingCounter(String transport) {
+    return pending.get(transport);
+  }
+
+  /** UTF-8 bytes owed on one transport right now, the gauge's value. */
+  public long pendingBytes(String transport) {
+    return pending.get(transport).get();
+  }
+
+  /** Open readers on one transport right now, the gauge's value. */
+  public long subscriberCount(String transport) {
+    return subscribers.values().stream()
+        .filter(s -> s.sink().transport().equals(transport))
+        .count();
+  }
 
   /**
    * Register a reader that has not named anything yet — the websocket's opening state.
@@ -115,7 +242,8 @@ public class EventStreamSubscriptions {
    * no way to un-see one.
    *
    * <p>Nothing here blocks and nothing here throws upwards. The observer runs on the thread that
-   * completed the create's transaction, so a slow or dead subscriber must not be able to hold it;
+   * completed the create's transaction and only hands the event to the fan-out thread (qits-3652),
+   * which in turn must not be held by a slow or dead subscriber;
    * every {@link EventStreamSink} owes that guarantee and the two that exist keep it in their own
    * ways (a subscribed {@code Uni} on the socket, a buffered emit on SSE). One broken reader costs
    * its own frame and nothing else — least of all the write that produced it.
@@ -129,6 +257,13 @@ public class EventStreamSubscriptions {
     if (subscribers.isEmpty()) {
       return;
     }
+    // Handed off, not done here (qits-3652): the 2026-12-09 15:45Z OOM landed in this hook. The
+    // serialization and every reader's frame are allocated on the fan-out thread instead.
+    fanOutThread.execute(() -> fanOut(created));
+  }
+
+  /** Serialize once, measure once, push to every reader that asked, then hold the budget. */
+  void fanOut(EventCreated created) {
     String frame;
     try {
       frame = objectMapper.writeValueAsString(created);
@@ -138,11 +273,93 @@ public class EventStreamSubscriptions {
       LOG.errorf(unserializable, "Could not serialize event %s for the stream", created.id());
       return;
     }
+    long bytes = utf8Length(frame);
     for (Subscriber subscriber : subscribers.values()) {
       if (matches(subscriber.signatures(), created.name())) {
-        push(subscriber, created.id(), frame);
+        push(subscriber, created.id(), frame, bytes);
       }
     }
+    holdBudget();
+  }
+
+  /**
+   * The global budget (qits-3652). Each reader is bounded on its own, but N stalled readers used
+   * to cost N bounds. When the readers' backlogs together pass {@link #maxTotalPendingBytes}, the
+   * largest stalled one is shed first, and the next, until the rest fit. Only a backlog counts: a
+   * reader owed one frame is being written to. Only a stalled reader is shed: one that keeps up
+   * drains its burst on its own, and the ticker comes back for a stall the bus is too quiet to see.
+   */
+  void holdBudget() {
+    long total = backlogBytes();
+    if (total <= maxTotalPendingBytes) {
+      return;
+    }
+    long now = System.nanoTime();
+    List<EventStreamSink> largestFirst = new ArrayList<>();
+    for (Subscriber subscriber : subscribers.values()) {
+      EventStreamSink sink = subscriber.sink();
+      if (sink.backlogBytes() > 0 && now - sink.lastProgressNanos() >= stalledAfterNanos) {
+        largestFirst.add(sink);
+      }
+    }
+    largestFirst.sort(Comparator.comparingLong(EventStreamSink::backlogBytes).reversed());
+    for (EventStreamSink sink : largestFirst) {
+      if (total <= maxTotalPendingBytes) {
+        break;
+      }
+      long backlog = sink.backlogBytes();
+      sink.shed(
+          "owes the largest stalled backlog ("
+              + backlog
+              + " bytes) while the stream owes "
+              + total
+              + ", past its "
+              + maxTotalPendingBytes
+              + " budget");
+      subscribers.remove(sink.id());
+      total -= backlog;
+    }
+  }
+
+  /** Every reader's backlog together, the figure the budget holds. */
+  private long backlogBytes() {
+    long total = 0;
+    for (Subscriber subscriber : subscribers.values()) {
+      total += subscriber.sink().backlogBytes();
+    }
+    return total;
+  }
+
+  /** The fan-out queue is full: shed every reader, which catches up from the log on redial. */
+  private void overloaded() {
+    LOG.warnf(
+        "The stream fan-out has %d events queued: ending every stream connection", FAN_OUT_QUEUE);
+    for (Subscriber subscriber : subscribers.values()) {
+      subscriber.sink().shed("was open while the fan-out queue was full");
+      subscribers.remove(subscriber.sink().id());
+    }
+  }
+
+  /** A String's length in UTF-8, counted without encoding it. */
+  static long utf8Length(String text) {
+    long bytes = 0;
+    int length = text.length();
+    for (int i = 0; i < length; i++) {
+      char c = text.charAt(i);
+      if (c < 0x80) {
+        bytes += 1;
+      } else if (c < 0x800) {
+        bytes += 2;
+      } else if (Character.isHighSurrogate(c)
+          && i + 1 < length
+          && Character.isLowSurrogate(text.charAt(i + 1))) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
   }
 
   private static boolean matches(Set<String> signatures, String name) {
@@ -164,7 +381,7 @@ public class EventStreamSubscriptions {
     return (int) subscribers.values().stream().filter(s -> matches(s.signatures(), name)).count();
   }
 
-  private void push(Subscriber subscriber, String eventId, String frame) {
+  private void push(Subscriber subscriber, String eventId, String frame, long bytes) {
     EventStreamSink sink = subscriber.sink();
     try {
       if (!sink.isOpen()) {
@@ -172,7 +389,11 @@ public class EventStreamSubscriptions {
         subscribers.remove(sink.id());
         return;
       }
-      sink.send(eventId, frame);
+      sink.send(eventId, frame, bytes);
+      if (!sink.isOpen()) {
+        // It overflowed its own bound on this frame and was shed: out of the fan-out now.
+        subscribers.remove(sink.id());
+      }
     } catch (RuntimeException wontSend) {
       LOG.debugf("Stream connection %s refused a frame: %s", sink.id(), wontSend.getMessage());
     }

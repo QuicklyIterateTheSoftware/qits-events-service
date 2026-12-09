@@ -2,12 +2,14 @@ package eu.wohlben.qits.events.stream;
 
 import eu.wohlben.qits.id.Ids;
 import io.smallrye.mutiny.Multi;
+import io.vertx.core.http.HttpServerResponse;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.sse.OutboundSseEvent;
 import jakarta.ws.rs.sse.Sse;
@@ -120,6 +122,11 @@ import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
  * already lost its place, and the alternatives are worse in both directions — an unbounded buffer
  * makes one stuck tab a heap problem for the whole bus, and silently dropping frames leaves a reader
  * confidently wrong about what happened.
+ *
+ * <p>Frames are not bytes, though: 256 commit messages of 1.8 MiB are 460 MiB. Since qits-3652 the
+ * reader is also bounded by the UTF-8 bytes it owes ({@code qits.events.stream.max-pending-bytes}),
+ * and it counts toward the stream's global budget. Either one ends it with a reset response, which
+ * drops the buffer at once rather than after the stalled reader has drained it.
  */
 @Path("/stream")
 public class EventStreamResource {
@@ -185,11 +192,19 @@ public class EventStreamResource {
       // as component schemas — the SERVER's framing objects, which no caller ever sees on the wire
       // and which say nothing at all about this stream. A text stream is what a reader gets.
       content = @Content(mediaType = MediaType.SERVER_SENT_EVENTS, schema = @Schema(type = SchemaType.STRING)))
-  public Multi<OutboundSseEvent> stream(@QueryParam("names") String names) {
+  public Multi<OutboundSseEvent> stream(
+      @QueryParam("names") String names, @Context HttpServerResponse response) {
     Set<String> signatures = EventStreamSubscriptions.parseNames(names);
     // Its own id space: the table is keyed by connection, and a websocket connection id is Vert.x'
     // to mint. The prefix is for a debug line's reader and for nothing else.
     String connectionId = "sse-" + Ids.newId();
+    SseSink sink =
+        new SseSink(
+            connectionId,
+            sse,
+            subscriptions.maxPendingBytes(),
+            subscriptions.pendingCounter(SseSink.TRANSPORT),
+            response::reset);
 
     Multi<OutboundSseEvent> frames =
         Multi.createFrom()
@@ -197,11 +212,20 @@ public class EventStreamResource {
                 emitter -> {
                   // Registered BEFORE the sink, so a reader that vanishes during connect cannot
                   // leave an entry behind: termination is the only thing that removes one.
-                  emitter.onTermination(() -> subscriptions.closed(connectionId));
+                  emitter.onTermination(
+                      () -> {
+                        subscriptions.closed(connectionId);
+                        sink.terminated();
+                      });
                   emitter.emit(sse.newEventBuilder().comment("open").build());
-                  subscriptions.opened(new SseSink(connectionId, emitter, sse), signatures);
+                  sink.attach(emitter);
+                  subscriptions.opened(sink, signatures);
                 },
-                BUFFERED_FRAMES);
+                BUFFERED_FRAMES)
+            // Leaving the buffer for the writer, which asks for the next frame only once this one
+            // is written: from here on it is no longer backlog (qits-3652).
+            .onItem()
+            .invoke(sink::delivered);
 
     Multi<OutboundSseEvent> keepalives =
         Multi.createFrom()
