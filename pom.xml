@@ -59,12 +59,12 @@
              own committed `pacts/<name>_qits-events-service.json`, not through the library) are
              retired by this ticket — qits-ci-service's pin above replaces its old one outright, and
              qits-projects-service's pin below replaces its placeholder. -->
-        <qits.ci-service-pacts-qits-events-service.version>2026.1209.85838</qits.ci-service-pacts-qits-events-service.version>
-        <qits.deployments-service-pacts-qits-events-service.version>2026.1209.115509</qits.deployments-service-pacts-qits-events-service.version>
+        <qits.ci-service-pacts-qits-events-service.version>2026.1209.142948</qits.ci-service-pacts-qits-events-service.version>
+        <qits.deployments-service-pacts-qits-events-service.version>2026.1209.145045</qits.deployments-service-pacts-qits-events-service.version>
         <qits.edge-service-pacts-qits-events-service.version>2026.1209.100326</qits.edge-service-pacts-qits-events-service.version>
         <qits.maintenance-service-pacts-qits-events-service.version>2026.1209.93523</qits.maintenance-service-pacts-qits-events-service.version>
         <qits.orchestrator-service-pacts-qits-events-service.version>2026.1209.101501</qits.orchestrator-service-pacts-qits-events-service.version>
-        <qits.projects-service-pacts-qits-events-service.version>2026.1209.121716</qits.projects-service-pacts-qits-events-service.version>
+        <qits.projects-service-pacts-qits-events-service.version>2026.1209.151904</qits.projects-service-pacts-qits-events-service.version>
         <!-- The two CLIs (ticket qits-1149) call this provider themselves, not through the library,
              so each jar carries the CLI's own `pacts/<cli>_qits-events-service.json` (both still
              committed on their mains, checked 2026-10-19): qits-bootstrap-cli's head poll and the
@@ -73,16 +73,16 @@
         <qits.bootstrap-cli-pacts-qits-events-service.version>2026.1019.194129</qits.bootstrap-cli-pacts-qits-events-service.version>
         <qits.platform-access-monorepo-pacts-qits-events-service.version>2026.1103.101116</qits.platform-access-monorepo-pacts-qits-events-service.version>
         <qits.landing-app-pacts-qits-events-service.version>2026.1201.111421</qits.landing-app-pacts-qits-events-service.version>
-        <qits.idp-service-pacts-qits-events-service.version>2026.1209.135453</qits.idp-service-pacts-qits-events-service.version>
+        <qits.idp-service-pacts-qits-events-service.version>2026.1209.154511</qits.idp-service-pacts-qits-events-service.version>
         <qits.network-access-service-pacts-qits-events-service.version>2026.1209.112359</qits.network-access-service-pacts-qits-events-service.version>
         <qits.agents-service-pacts-qits-events-service.version>2026.1209.112338</qits.agents-service-pacts-qits-events-service.version>
         <qits.observability-service-pacts-qits-events-service.version>2026.1209.95405</qits.observability-service-pacts-qits-events-service.version>
-        <qits.githost-goservice-pacts-qits-events-service.version>2026.1208.230120</qits.githost-goservice-pacts-qits-events-service.version>
-        <qits.artifacts-service-pacts-qits-events-service.version>2026.1209.102943</qits.artifacts-service-pacts-qits-events-service.version>
-        <qits.dns-service-pacts-qits-events-service.version>2026.1208.212413</qits.dns-service-pacts-qits-events-service.version>
-        <qits.workspaces-goservice-pacts-qits-events-service.version>2026.1208.230116</qits.workspaces-goservice-pacts-qits-events-service.version>
-        <qits.projects-goservice-pacts-qits-events-service.version>2026.1208.102232</qits.projects-goservice-pacts-qits-events-service.version>
-        <qits.release-service-pacts-qits-events-service.version>2026.1208.160501</qits.release-service-pacts-qits-events-service.version>
+        <qits.githost-goservice-pacts-qits-events-service.version>2026.1209.161019</qits.githost-goservice-pacts-qits-events-service.version>
+        <qits.artifacts-service-pacts-qits-events-service.version>2026.1209.143529</qits.artifacts-service-pacts-qits-events-service.version>
+        <qits.dns-service-pacts-qits-events-service.version>2026.1209.161331</qits.dns-service-pacts-qits-events-service.version>
+        <qits.workspaces-goservice-pacts-qits-events-service.version>2026.1209.161527</qits.workspaces-goservice-pacts-qits-events-service.version>
+        <qits.projects-goservice-pacts-qits-events-service.version>2026.1209.161225</qits.projects-goservice-pacts-qits-events-service.version>
+        <qits.release-service-pacts-qits-events-service.version>2026.1209.161138</qits.release-service-pacts-qits-events-service.version>
         <!-- THE PLATFORM'S OWN MAVEN REPOSITORY, and this repo's first two artifacts from it:
              qits-db-core (PatientPgDriver, which the events datasource opens every connection
              through, and DbRetry.inNewTx, which the two write paths run in) and qits-arch-rules
@@ -94,11 +94,11 @@
         <!-- The v7 id generator, qits-2910. -->
         <qits.id-core.version>2026.1130.221817</qits.id-core.version>
         <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
-        <qits.auth-core.version>2026.1209.132600</qits.auth-core.version>
+        <qits.auth-core.version>2026.1209.154927</qits.auth-core.version>
         <!-- CallerServerFilter/CallerClientFilter: jandex-indexed filters that record inbound
              X-Qits-Caller as the qits.caller span attribute and stamp it on outgoing REST-client
              calls. Also published by qits-integrations-quarkus. -->
-        <qits.http-core.version>2026.1209.132600</qits.http-core.version>
+        <qits.http-core.version>2026.1209.154927</qits.http-core.version>
         <!-- qits-telemetry-core (epic qits-428): the three OTLP/HTTP exporters as CDI beans whose
              header supplier carries the `qits` oidc client's current bearer, so spans, logs and
              metrics reach qits-observability at its edge host. Published by
@@ -111,7 +111,7 @@
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. Test
              scope: qits-certificates' golden masters, which its consumer pact is built from. -->
-        <qits.certificates-client.version>2026.1209.124715</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1209.153142</qits.certificates-client.version>
         <qits.certificates-golden-masters.version>2026.1207.165839</qits.certificates-golden-masters.version>
         <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release
              publishes only the modules that changed. -->
