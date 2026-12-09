@@ -19,7 +19,8 @@ application: qits-events
 # THE MEMORY CEILING (qits-2986). The swarm service's --limit-memory; the native image sizes
 # its maximum heap at 80% of it, so it bounds heap and RSS together. Sized from the old
 # generation the service held on 2026-12-02; raise it if the service restarts on OOM.
-memory: 256m
+# 256m ran out of heap about once an hour under release traffic on 2026-12-08/09 (qits-3599).
+memory: 512m
 
 routes: /events
 
