@@ -71,15 +71,18 @@ public class EventService {
    * One page of the log, in the direction the query asks for — newest first unless it says {@code
    * asc}.
    *
-   * <p>The repository is asked for one row more than the page holds. If it comes back, there is more
-   * history and the page's last row becomes the next cursor; if it does not, the client has reached
-   * the end and gets {@code null} — which is the only thing it has to check, and it never has to
-   * infer the answer from a page that happened to come back full.
+   * <p>The repository looks one row past the page. If it finds one, there is more history and the
+   * page's last row becomes the next cursor; if it does not, the client has reached the end and gets
+   * {@code null} — which is the only thing it has to check, and it never has to infer the answer
+   * from a page that happened to come back full. A page may also come back <b>short with a
+   * cursor</b>: it stops before the row that would take it past {@link EventQuery#MAX_PAGE_BYTES}
+   * (qits-3599).
    */
   public EventPage list(EventQuery query) {
-    List<Event> rows = eventRepository.listPage(projectNames.widen(query));
-    boolean more = rows.size() > query.limit();
-    List<Event> page = List.copyOf(more ? rows.subList(0, query.limit()) : rows);
+    EventRepository.Page rows =
+        eventRepository.listPage(projectNames.widen(query), EventQuery.MAX_PAGE_BYTES);
+    boolean more = rows.more();
+    List<Event> page = List.copyOf(rows.events());
     if (!more || page.isEmpty()) {
       return new EventPage(page, null);
     }

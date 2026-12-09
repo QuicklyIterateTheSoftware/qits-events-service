@@ -237,9 +237,15 @@ A full page is not one, and there is no count — the route is asked for one row
 holds, so it knows the answer without a second query. The field was appended to a shape that already
 shipped, so a consumer that never reads it reads the list it always read.
 
+A page is bounded in **bytes** as well as rows (qits-3599): it stops before the row that would take its
+payloads and descriptions past **1 MiB**, so it can hold fewer than `limit` rows and still carry a
+`nextCursor`. It always holds at least one row, so a row larger than the budget comes alone. The
+route reads the matching rows' ids and sizes first and loads only the rows that make the cut — the log
+holds commit messages of up to 1.8 MiB, and a page bounded by `limit` alone ran the heap out.
+
 | | |
 |---|---|
-| `limit` | page size. Absent is **200**, above **1000** is 1000, anything that is not a whole number ≥ 1 is a `400`. The clamp is silent-safe: the page says what it holds and whether more exist |
+| `limit` | page size in rows, at most; the 1 MiB byte budget can end a page sooner. Absent is **200**, above **1000** is 1000, anything that is not a whole number ≥ 1 is a `400`. The clamp is silent-safe: the page says what it holds and whether more exist |
 | `cursor` | `<occurredAt>,<id>` — the last row of the previous page |
 | `name` | comma-separated, the **same vocabulary** a subscribe frame names, so a filter means one thing live and one thing historically |
 | `since` | inclusive lower bound on `occurredAt`. There is deliberately no `until`: the cursor **is** the upper bound |

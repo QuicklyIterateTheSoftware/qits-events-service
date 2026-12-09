@@ -45,6 +45,22 @@ public record EventQuery(
   public static final int MAX_LIMIT = 1000;
 
   /**
+   * The bytes of payload and description one page carries, whatever its {@code limit} (qits-3599).
+   * A row count alone does not bound a page: most rows are under 1 KiB, but the log also holds
+   * {@code SCMPublishCommit} rows with commit messages of 100 KiB to 1.8 MiB, and one {@code
+   * limit=500} page of October's commits carried 96 MB of payload. Read, mapped and serialized, that
+   * page outgrew the 256 MiB heap on its own, and a few catch-ups of {@code limit=200} through the
+   * same stretch did too.
+   *
+   * <p>A page stops at the row that would take it past this budget, so it may hold fewer than
+   * {@code limit} rows <b>with</b> a {@code nextCursor} — which the route has always allowed:
+   * {@code nextCursor} is the only end-of-log signal, and a full page never was one. It always
+   * holds at least one row, so a single row larger than the budget still makes progress and a
+   * non-final page is never empty.
+   */
+  public static final long MAX_PAGE_BYTES = 1024L * 1024L;
+
+  /**
    * The count no request gets past. Each filter is its own scan of the opaque payload column, the
    * same cost {@code ?q=} pays once — this bounds how many of that scan one request can ask for.
    */

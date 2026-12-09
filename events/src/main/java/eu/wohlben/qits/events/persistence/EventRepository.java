@@ -41,11 +41,32 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
       Sort.by("occurredAt", Sort.Direction.Ascending).and("id", Sort.Direction.Ascending);
 
   /**
-   * One page of the log, in the order the query asks for, filtered as it says — and <b>one row more
-   * than was asked for</b>, so the caller can tell "this is the last page" from "this page happens to
-   * be full" without a second query and without a count.
+   * One page of the log, and whether more rows lie past it.
+   *
+   * @param events the rows, in the page's order
+   * @param more whether the query matches rows beyond the last one — the only thing a {@code
+   *     nextCursor} is decided by
    */
-  public List<Event> listPage(EventQuery query) {
+  public record Page(List<Event> events, boolean more) {}
+
+  /**
+   * One page of the log, in the order the query asks for, filtered as it says, and at most {@code
+   * query.limit()} rows <b>and</b> at most {@code maxBytes} of payload and description — but never
+   * fewer than one row while any match (qits-3599).
+   *
+   * <p><b>Two reads, so that only the page is ever loaded.</b> The first reads each matching row's
+   * id and size and nothing else, one row more than the limit — {@code octet_length} answers from
+   * the stored value's header, so a 1.8 MiB payload costs PostgreSQL no more than a 1 KiB one and
+   * crosses the wire as a number. The page is cut where the next row would pass either bound. The
+   * second loads exactly the rows that made the cut. A single read with the limit alone, which this
+   * used to be, materialized every payload of the page whatever its size: 200 rows of October's
+   * commit messages are tens of MB as JDBC bytes, again as strings and again as the JSON answer,
+   * and a few such catch-ups at once filled the heap (qits-3599).
+   *
+   * <p>A row the first read named and the second no longer finds was deleted in between; the page is
+   * simply one row shorter, and the cursor of its last row is still a true watermark.
+   */
+  public Page listPage(EventQuery query, long maxBytes) {
     List<String> clauses = new ArrayList<>();
     Parameters parameters = new Parameters();
 
@@ -103,7 +124,35 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
     // be one to append to.
     String where = clauses.isEmpty() ? "1 = 1" : String.join(" and ", clauses);
     Sort sort = ascending ? OLDEST_FIRST : NEWEST_FIRST;
-    return find(where, sort, parameters).page(0, query.limit() + 1).list();
+    // The same total order as OLDEST_FIRST / NEWEST_FIRST, spelled for a hand-written select.
+    String direction = ascending ? "asc" : "desc";
+    var sizes =
+        getEntityManager()
+            .createQuery(
+                "select e.id, octet_length(coalesce(e.payload, ''))"
+                    + " + octet_length(coalesce(e.description, ''))"
+                    + " from Event e where " + where
+                    + " order by e.occurredAt " + direction + ", e.id " + direction,
+                Object[].class)
+            .setMaxResults(query.limit() + 1);
+    parameters.map().forEach(sizes::setParameter);
+    List<Object[]> candidates = sizes.getResultList();
+
+    List<String> ids = new ArrayList<>();
+    long bytes = 0;
+    for (Object[] candidate : candidates) {
+      long size = ((Number) candidate[1]).longValue();
+      if (ids.size() == query.limit() || (!ids.isEmpty() && bytes + size > maxBytes)) {
+        break;
+      }
+      ids.add((String) candidate[0]);
+      bytes += size;
+    }
+    boolean more = candidates.size() > ids.size();
+    if (ids.isEmpty()) {
+      return new Page(List.of(), false);
+    }
+    return new Page(list("id in ?1", sort, ids), more);
   }
 
   /**
