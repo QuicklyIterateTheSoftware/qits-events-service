@@ -205,6 +205,17 @@ estate, and a page that got one would look calm and be blind. The address is und
 rather than beside the socket's literal because a JAX-RS `@Path` follows `quarkus.rest.path`, so
 this route needed no edge change.
 
+**What a slow reader may cost is bounded** (qits-3599, qits-3652). The `AFTER_SUCCESS` observer only
+hands the event to one ordered fan-out thread, which serializes it once, measures its UTF-8 length
+once, and pushes it to every reader. Each reader, on either transport, may owe at most
+`qits.events.stream.max-pending-bytes` (1 MiB); the SSE route is also capped at 256 frames. All
+readers' backlogs together may owe at most `qits.events.stream.max-total-pending-bytes` (32 MiB).
+Past that the largest backlog of a reader that has stalled for a second is ended first: `1013` on the
+socket, a reset response on SSE. The reader reconnects and catches up from the log. One frame owed to
+an otherwise idle reader is a write in progress, not a backlog, so a single 1.8 MiB event ends nobody.
+Two gauges make it measurable: `qits.events.stream.pending` (bytes owed, per `transport`) and
+`qits.events.stream.subscribers`.
+
 ## Walking a chain
 
 Two affordances, and there is no third:

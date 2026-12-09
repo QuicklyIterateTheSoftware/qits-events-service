@@ -17,7 +17,9 @@ import io.vertx.core.http.WebSocketClientOptions;
 import io.vertx.core.http.WebSocketConnectOptions;
 import jakarta.inject.Inject;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -35,17 +37,22 @@ import org.junit.jupiter.api.Test;
 @TestProfile(SlowSubscriberTest.SmallBacklog.class)
 class SlowSubscriberTest {
 
-  /** The direct-ingress profile with a small bound, so the suite need not publish megabytes. */
+  /**
+   * The direct-ingress profile with a small global budget (qits-3652) and a per-reader bound no
+   * paused reader here reaches, so the budget (and its once-a-second stall check) is what ends a
+   * paused reader, and the suite need not publish tens of megabytes.
+   */
   public static class SmallBacklog extends DirectIngressProfile {
     @Override
     public Map<String, String> getConfigOverrides() {
       Map<String, String> overrides = new HashMap<>(super.getConfigOverrides());
-      overrides.put("qits.events.stream.max-pending-chars", String.valueOf(BOUND));
+      overrides.put("qits.events.stream.max-pending-bytes", String.valueOf(64 * 1024 * 1024));
+      overrides.put("qits.events.stream.max-total-pending-bytes", String.valueOf(BUDGET));
       return overrides;
     }
   }
 
-  private static final int BOUND = 256 * 1024;
+  private static final int BUDGET = 256 * 1024;
 
   /** 32 KiB frames, 400 of them: 12.5 MiB, far beyond loopback socket buffers and the bound. */
   private static final int PAYLOAD_CHARS = 32 * 1024;
@@ -101,6 +108,9 @@ class SlowSubscriberTest {
         Thread.sleep(50);
       }
       assertEquals(EVENTS, received.get(), "the healthy subscriber missed frames");
+      // The budget sheds a reader once it has stalled for a second, which may be after the last
+      // frame: the ticker comes back for it.
+      awaitSubscribersDown(name, 1);
       assertEquals(
           1, subscriptions.subscriberCountFor(name), "the paused subscriber is still pushed to");
 
@@ -116,9 +126,92 @@ class SlowSubscriberTest {
   }
 
   @Test
+  void stalledSubscribersOverTheGlobalBudgetAreClosedAndAHealthyOneGetsEveryFrame()
+      throws Exception {
+    // Three paused readers under a 64 MiB bound each, and a 256 KiB budget for all of them
+    // (qits-3652). Which one goes first depends on when each one's socket buffers fill, so the
+    // order is StreamBudgetTest's to prove; here every one of them is closed and the healthy reader
+    // misses nothing.
+    String bearer = "Bearer " + idp.token().audience("qits-platform").groups("qits:system").mint();
+    String a = "BudgetA" + System.nanoTime();
+    String b = "BudgetB" + System.nanoTime();
+    WebSocketClient client =
+        vertx.createWebSocketClient(
+            new WebSocketClientOptions()
+                .setSsl(true)
+                .setTrustAll(true)
+                .setVerifyHost(false)
+                .setMaxFrameSize(PAYLOAD_CHARS * 2)
+                .setMaxMessageSize(PAYLOAD_CHARS * 2));
+    try {
+      WebSocket healthy = open(client, bearer);
+      AtomicInteger received = new AtomicInteger();
+      healthy.textMessageHandler(frame -> received.incrementAndGet());
+      subscribe(healthy, a, b);
+      List<WebSocket> paused = new ArrayList<>();
+      List<CompletableFuture<Short>> closedWith = new ArrayList<>();
+      for (int reader = 0; reader < 3; reader++) {
+        WebSocket socket = open(client, bearer);
+        CompletableFuture<Short> closed = new CompletableFuture<>();
+        socket.textMessageHandler(frame -> {});
+        socket.closeHandler(ignored -> closed.complete(socket.closeStatusCode()));
+        subscribe(socket, a, b);
+        paused.add(socket);
+        closedWith.add(closed);
+      }
+      awaitSubscribers(a, 4);
+      awaitSubscribers(b, 4);
+      paused.forEach(WebSocket::pause);
+
+      // More than the single-reader test: the last paused reader has to owe more than its socket
+      // buffers absorb plus the budget on its own.
+      int published = 3 * EVENTS / 2;
+      String pad = "x".repeat(PAYLOAD_CHARS);
+      for (int i = 0; i < published; i++) {
+        events.create(
+            i % 2 == 0 ? a : b,
+            null,
+            "{\"pad\":\"" + pad + "\"}",
+            null,
+            null,
+            null,
+            "qits-probe",
+            "qits-probe");
+      }
+
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+      while (received.get() < published && System.nanoTime() < deadline) {
+        Thread.sleep(50);
+      }
+      assertEquals(published, received.get(), "the healthy subscriber missed frames");
+      awaitSubscribersDown(a, 1);
+      awaitSubscribersDown(b, 1);
+      assertEquals(1, subscriptions.subscriberCountFor(b), "a stalled subscriber is still pushed to");
+      assertEquals(
+          1, subscriptions.subscriberCountFor(a), "a stalled subscriber is still pushed to");
+
+      paused.forEach(WebSocket::resume);
+      for (CompletableFuture<Short> closed : closedWith) {
+        assertEquals(
+            (short) 1013,
+            closed.get(WAIT_SECONDS, TimeUnit.SECONDS),
+            "a stalled subscriber was not told to come back later");
+      }
+      deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+      while (subscriptions.pendingBytes("websocket") > 0 && System.nanoTime() < deadline) {
+        Thread.sleep(50);
+      }
+      assertEquals(
+          0, subscriptions.pendingBytes("websocket"), "the gauge still counts drained frames");
+    } finally {
+      client.close();
+    }
+  }
+
+  @Test
   void aHealthySubscriberGetsOneFrameLargerThanTheBoundAndStaysOpen() throws Exception {
-    // A 1.8 MiB commit message, the largest the log holds, against a 256 KiB backlog bound: with
-    // nothing else queued it is written, not counted as an overflow.
+    // A 1.8 MiB commit message, the largest the log holds, against a 256 KiB budget: with nothing
+    // else queued it is written, not counted as a backlog.
     int huge = 1_800 * 1024;
     String bearer = "Bearer " + idp.token().audience("qits-platform").groups("qits:system").mint();
     String name = "LargeFrame" + System.nanoTime();
@@ -174,12 +267,19 @@ class SlowSubscriberTest {
         .get(WAIT_SECONDS, TimeUnit.SECONDS);
   }
 
-  private static void subscribe(WebSocket socket, String name) throws Exception {
+  private static void subscribe(WebSocket socket, String... names) throws Exception {
     socket
-        .writeTextMessage("{\"subscribe\":[\"" + name + "\"]}")
+        .writeTextMessage("{\"subscribe\":[\"" + String.join("\",\"", names) + "\"]}")
         .toCompletionStage()
         .toCompletableFuture()
         .get(WAIT_SECONDS, TimeUnit.SECONDS);
+  }
+
+  private void awaitSubscribersDown(String name, int count) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (subscriptions.subscriberCountFor(name) > count && System.nanoTime() < deadline) {
+      Thread.sleep(50);
+    }
   }
 
   private void awaitSubscribers(String name, int count) throws InterruptedException {
