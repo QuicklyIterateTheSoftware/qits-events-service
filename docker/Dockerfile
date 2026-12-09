@@ -177,4 +177,20 @@ USER 1001
 # Everything this service serves hangs off /events — /events/api/*, /events/q/*, /events/stream — because
 # qits-gateway routes verbatim by prefix. The paths are in application.properties, not here; see
 # README.md.
-ENTRYPOINT ["/work/qits-events", "-Dquarkus.http.host=0.0.0.0"]
+#
+# THE MEMORY BUDGET (qits-3599). Left alone, the native image takes 80% of the container limit
+# (`memory:` in .config/qits/deployments.yml) as its maximum heap, and SubstrateVM collects the old
+# generation only when it nears that maximum. The live set is about 25 MiB, but the old generation
+# fills with promoted garbage up to the cap, so the committed heap alone is 80% of the limit. Since
+# the service terminates TLS itself (qits-3260, mostly HTTP/2 since qits-3289), netty's off-heap
+# buffers need tens of MiB more: 33 MiB on TLS HTTP/1.1 and 94 MiB on TLS HTTP/2, against 7 MiB on
+# plain HTTP, for the same 4000 catch-up reads over 16 connections. Heap + off-heap + image went past
+# 256m and the kernel killed the task about once an hour. So:
+#   - the heap is capped at half the limit, which makes complete collections run long before the
+#     container nears it (256m of heap at 512m, about ten times the live set);
+#   - direct memory is capped at 128 MiB, for the JDK (MaxDirectMemorySize) and for netty's own
+#     accounting (io.netty.maxDirectMemory). A request that would exceed it fails with
+#     OutOfDirectMemoryError instead of the kernel killing every connection at once.
+# At 512m: 256 (heap) + 128 (direct) + the image and thread stacks fit. Lowering `memory:` below
+# 384m needs this direct cap lowered with it.
+ENTRYPOINT ["/work/qits-events", "-XX:MaximumHeapSizePercent=50", "-XX:MaxDirectMemorySize=128m", "-Dio.netty.maxDirectMemory=134217728", "-Dquarkus.http.host=0.0.0.0"]

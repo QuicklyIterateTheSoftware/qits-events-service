@@ -1,0 +1,147 @@
+package eu.wohlben.qits.events.ingress;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import eu.wohlben.qits.events.control.EventService;
+import eu.wohlben.qits.events.stream.EventStreamSubscriptions;
+import eu.wohlben.qits.servicemock.idp.MockIdp;
+import io.quarkus.test.common.http.TestHTTPResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import io.vertx.core.http.WebSocket;
+import io.vertx.core.http.WebSocketClient;
+import io.vertx.core.http.WebSocketClientOptions;
+import io.vertx.core.http.WebSocketConnectOptions;
+import jakarta.inject.Inject;
+import java.net.URL;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A subscriber that stops reading costs the service a bounded backlog and then its connection, not
+ * the heap (qits-3599). Over TLS, the transport every caller uses since qits-3289, one healthy and
+ * one paused subscriber are owed far more than the paused one's socket buffers can absorb. The
+ * paused one is closed with 1013 and leaves the fan-out, and the healthy one still gets every frame.
+ * Before the bound, the paused one's frames piled up in the process for as long as it lived.
+ */
+@QuarkusTest
+@TestProfile(SlowSubscriberTest.SmallBacklog.class)
+class SlowSubscriberTest {
+
+  /** The direct-ingress profile with a small bound, so the suite need not publish megabytes. */
+  public static class SmallBacklog extends DirectIngressProfile {
+    @Override
+    public Map<String, String> getConfigOverrides() {
+      Map<String, String> overrides = new HashMap<>(super.getConfigOverrides());
+      overrides.put("qits.events.stream.max-pending-chars", String.valueOf(BOUND));
+      return overrides;
+    }
+  }
+
+  private static final int BOUND = 256 * 1024;
+
+  /** 32 KiB frames, 400 of them: 12.5 MiB, far beyond loopback socket buffers and the bound. */
+  private static final int PAYLOAD_CHARS = 32 * 1024;
+
+  private static final int EVENTS = 400;
+
+  private static final long WAIT_SECONDS = 30;
+
+  MockIdp idp;
+
+  @Inject Vertx vertx;
+
+  @Inject EventService events;
+
+  @Inject EventStreamSubscriptions subscriptions;
+
+  @TestHTTPResource(value = "/", tls = true)
+  URL tls;
+
+  @Test
+  void aPausedSubscriberIsClosedAtTheBoundAndAHealthyOneGetsEveryFrame() throws Exception {
+    String bearer = "Bearer " + idp.token().audience("qits-platform").groups("qits:system").mint();
+    String name = "SlowSubscriber" + System.nanoTime();
+    WebSocketClient client =
+        vertx.createWebSocketClient(
+            new WebSocketClientOptions()
+                .setSsl(true)
+                .setTrustAll(true)
+                .setVerifyHost(false)
+                .setMaxFrameSize(PAYLOAD_CHARS * 2)
+                .setMaxMessageSize(PAYLOAD_CHARS * 2));
+    try {
+      WebSocket healthy = open(client, bearer);
+      WebSocket paused = open(client, bearer);
+      AtomicInteger received = new AtomicInteger();
+      healthy.textMessageHandler(frame -> received.incrementAndGet());
+      CompletableFuture<Short> closedWith = new CompletableFuture<>();
+      paused.textMessageHandler(frame -> {});
+      paused.closeHandler(ignored -> closedWith.complete(paused.closeStatusCode()));
+      subscribe(healthy, name);
+      subscribe(paused, name);
+      awaitSubscribers(name, 2);
+      paused.pause();
+
+      String pad = "x".repeat(PAYLOAD_CHARS);
+      for (int i = 0; i < EVENTS; i++) {
+        events.create(
+            name, null, "{\"pad\":\"" + pad + "\"}", null, null, null, "qits-probe", "qits-probe");
+      }
+
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+      while (received.get() < EVENTS && System.nanoTime() < deadline) {
+        Thread.sleep(50);
+      }
+      assertEquals(EVENTS, received.get(), "the healthy subscriber missed frames");
+      assertEquals(
+          1, subscriptions.subscriberCountFor(name), "the paused subscriber is still pushed to");
+
+      // Reading again, it drains what was already in flight and then reads the close.
+      paused.resume();
+      assertEquals(
+          (short) 1013,
+          closedWith.get(WAIT_SECONDS, TimeUnit.SECONDS),
+          "the paused subscriber was not told to come back later");
+    } finally {
+      client.close();
+    }
+  }
+
+  private WebSocket open(WebSocketClient client, String bearer) throws Exception {
+    WebSocketConnectOptions options =
+        new WebSocketConnectOptions()
+            .setHost(tls.getHost())
+            .setPort(tls.getPort())
+            .setURI("/events/stream")
+            .addHeader("Host", DirectIngressProfile.HOST)
+            .addHeader("Authorization", bearer);
+    return client
+        .connect(options)
+        .toCompletionStage()
+        .toCompletableFuture()
+        .get(WAIT_SECONDS, TimeUnit.SECONDS);
+  }
+
+  private static void subscribe(WebSocket socket, String name) throws Exception {
+    socket
+        .writeTextMessage("{\"subscribe\":[\"" + name + "\"]}")
+        .toCompletionStage()
+        .toCompletableFuture()
+        .get(WAIT_SECONDS, TimeUnit.SECONDS);
+  }
+
+  private void awaitSubscribers(String name, int count) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (subscriptions.subscriberCountFor(name) < count) {
+      assertTrue(System.nanoTime() < deadline, "the sockets never subscribed " + name);
+      Thread.sleep(20);
+    }
+  }
+}
