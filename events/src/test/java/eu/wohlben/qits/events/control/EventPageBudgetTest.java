@@ -6,13 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.events.entity.Event;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Supplier;
+import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.SessionImplementor;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -124,6 +130,107 @@ class EventPageBudgetTest extends EventsTestSupport {
         eventService.list(EventQuery.of("BuildStatusChanged", null, null, null, "20"));
     assertEquals(20, page.events().size());
     assertNotNull(page.nextCursor());
+  }
+
+  // ---- qits-3649: what one request reads, counted by Hibernate rather than inferred ----
+
+  @Test
+  void aCatchUpOverThirtyThousandSmallEventsLoadsOnlyEachPagesRows() {
+    // The shape of 2026-12-09: qits-3598's backfill stored ~32k SoftwareReleaseUnchanged rows in one
+    // instant, spread over two months of occurredAt, and every consumer walked them.
+    int total = 30_000;
+    bulkInsert("SoftwareReleaseUnchanged", total, 600);
+
+    // A client asking loosely for 5,000 rows is walked 500 at a time, and no request reads more
+    // than its page and the one row past it.
+    Set<String> seen = walk("SoftwareReleaseUnchanged", "asc", "5000", EventQuery.MAX_LIMIT);
+    assertEquals(total, seen.size());
+
+    // The stored order is the one the backfill's single instant lands in: every row ties on
+    // created_at, and the id alone orders the walk.
+    Set<String> stored = walk("SoftwareReleaseUnchanged", "stored", "200", 200);
+    assertEquals(total, stored.size());
+  }
+
+  @Test
+  void aCatchUpOverLargeEventsLoadsOnlyEachPagesRowsAndStaysWithinTheBudget() {
+    for (int i = 0; i < 24; i++) {
+      record("SCMPublishCommit", i, i % 4 == 0 ? (int) EventQuery.MAX_PAGE_BYTES + 4096 : LARGE);
+    }
+
+    assertEquals(24, walk("SCMPublishCommit", "asc", "500", 500).size());
+    assertEquals(24, walk("SCMPublishCommit", "stored", "500", 500).size());
+  }
+
+  /**
+   * Walks the whole log by its cursor and, for every request, asserts what Hibernate counted: the
+   * rows it materialized as events are exactly the page's, no statement returned more than the
+   * page plus the one look-ahead row, and the page is within the byte budget unless it is a single
+   * row. Returns every id walked, asserting none came twice.
+   */
+  private Set<String> walk(String name, String order, String limit, int pageCap) {
+    Statistics statistics =
+        eventRepository
+            .getEntityManager()
+            .getEntityManagerFactory()
+            .unwrap(SessionFactory.class)
+            .getStatistics();
+    statistics.setStatisticsEnabled(true);
+    Set<String> seen = new HashSet<>();
+    String cursor = null;
+    do {
+      String from = cursor;
+      statistics.clear();
+      EventService.EventPage page =
+          measured(
+              () ->
+                  eventService.list(
+                      EventQuery.of(name, null, null, from, limit, List.of(), order)));
+      int rows = page.events().size();
+      assertTrue(rows >= 1 && rows <= pageCap, "a page of " + rows + " rows");
+      assertEquals(rows, statistics.getEntityLoadCount(), "rows loaded for a page of " + rows);
+      assertEquals(2, statistics.getQueryExecutionCount(), "the id read and the row load");
+      for (String statement : statistics.getQueries()) {
+        long returned = statistics.getQueryStatistics(statement).getExecutionRowCount();
+        assertTrue(
+            returned <= pageCap + 1L, returned + " rows from one statement: " + statement);
+      }
+      assertTrue(
+          rows == 1 || bytesOf(page.events()) <= EventQuery.MAX_PAGE_BYTES,
+          "a page of " + bytesOf(page.events()) + " bytes");
+      page.events().forEach(e -> assertTrue(seen.add(e.id), "walked twice: " + e.id));
+      cursor = page.nextCursor() == null ? null : page.nextCursor().format();
+    } while (cursor != null);
+    statistics.setStatisticsEnabled(false);
+    return seen;
+  }
+
+  /** One request's worth of work, in a session of its own as an HTTP request would have. */
+  private static <T> T measured(Supplier<T> request) {
+    return QuarkusTransaction.requiringNew().call(request::get);
+  }
+
+  /** {@code count} rows of about {@code payloadBytes} each, stored in one statement and one instant. */
+  private void bulkInsert(String name, int count, int payloadBytes) {
+    QuarkusTransaction.requiringNew()
+        .run(
+            () ->
+                eventRepository
+                    .getEntityManager()
+                    .createNativeQuery(
+                        "insert into event (id, name, occurred_at, payload, publisher, sender,"
+                            + " created_at, updated_at)"
+                            + " select gen_random_uuid()::text, :name,"
+                            + " timestamp with time zone '2026-10-02T00:00:00Z' + g * interval '3 minutes',"
+                            + " '{\"n\":' || g || ',\"pad\":\"' || repeat('x', :pad) || '\"}',"
+                            + " :publisher, :sender, now(), now()"
+                            + " from generate_series(1, :count) g")
+                    .setParameter("name", name)
+                    .setParameter("pad", payloadBytes)
+                    .setParameter("publisher", PUBLISHER)
+                    .setParameter("sender", SENDER)
+                    .setParameter("count", count)
+                    .executeUpdate());
   }
 
   private EventService.EventPage ascending(String name, String cursor, String limit) {

@@ -41,8 +41,12 @@ public record EventQuery(
    * The page no client gets past. The clamp is <b>silent-safe</b> rather than an error: the response
    * says how many rows it carries and whether more exist, so a client never has to infer that it was
    * clamped, and a demand for 5,000 rows is a client asking loosely rather than wrongly.
+   *
+   * <p>500 rather than the 1000 it was (qits-3649): at the log's usual ~1 KiB a row, 500 rows already
+   * reach {@link #MAX_PAGE_BYTES}, so a larger count bought nothing but a bigger persistence context
+   * and a bigger answer per request.
    */
-  public static final int MAX_LIMIT = 1000;
+  public static final int MAX_LIMIT = 500;
 
   /**
    * The bytes of payload and description one page carries, whatever its {@code limit} (qits-3599).

@@ -150,8 +150,8 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
     // `1 = 1` is the unfiltered reading. Panache appends the sort to a where clause, so there has to
     // be one to append to.
     String where = clauses.isEmpty() ? "1 = 1" : String.join(" and ", clauses);
-    Sort sort = stored ? FIRST_STORED : ascending ? OLDEST_FIRST : NEWEST_FIRST;
-    // The same total order as OLDEST_FIRST / NEWEST_FIRST, spelled for a hand-written select.
+    // The same total order as FIRST_STORED / OLDEST_FIRST / NEWEST_FIRST, spelled for the two
+    // hand-written selects below (the id read and the row load).
     String direction = ascending ? "asc" : "desc";
     var sizes =
         getEntityManager()
@@ -179,7 +179,36 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
     if (ids.isEmpty()) {
       return new Page(List.of(), false);
     }
-    return new Page(list("id in ?1", sort, ids), more);
+    return new Page(rowsOf(ids, stored ? "created_at" : "occurred_at", direction), more);
+  }
+
+  /**
+   * The rows the id read named, in the page's order — <b>one SQL statement whatever the page's
+   * size</b> (qits-3649).
+   *
+   * <p>This was {@code list("id in ?1", sort, ids)}, which Hibernate expands into {@code in
+   * (?,?,…)} with one placeholder per id: a page of 1 row, of 37 rows and of 200 rows were three
+   * different statements, up to {@link EventQuery#MAX_LIMIT} of them. pgjdbc keeps a parsed copy of
+   * each statement it prepares in a per-connection cache (256 statements, 5 MiB by its own
+   * estimate), so each pooled connection could hold a long statement for every page size the
+   * catch-ups happened to produce — heap no page ever needed. {@code id = any(?)} binds the ids as a
+   * single array, so the statement is the same text for every page, and the primary key still
+   * answers it.
+   *
+   * <p>The order is spelled again because {@code any} does not keep the array's order: the page's
+   * own total order, by the instant column it runs on and then the id.
+   */
+  private List<Event> rowsOf(List<String> ids, String atColumn, String direction) {
+    @SuppressWarnings("unchecked")
+    List<Event> rows =
+        getEntityManager()
+            .createNativeQuery(
+                "select * from event where id = any(:ids)"
+                    + " order by " + atColumn + " " + direction + ", id " + direction,
+                Event.class)
+            .setParameter("ids", ids.toArray(String[]::new))
+            .getResultList();
+    return rows;
   }
 
   /**
@@ -197,7 +226,9 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
    * to the question that was asked either way.
    */
   public List<Event> listChildrenOf(String parentId) {
-    return list("parentId", NEWEST_FIRST, parentId);
+    // Capped in SQL all the same (qits-3649): a parent's children are bounded by a pipeline file in
+    // practice, but nothing in the log enforces that, and no read here may load an unbounded set.
+    return find("parentId", NEWEST_FIRST, parentId).range(0, EventQuery.MAX_LIMIT - 1).list();
   }
 
   /**
@@ -220,8 +251,13 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
           .append(i)
           .append(" escape '!'");
     }
-    jpql.append(")");
-    var query = getEntityManager().createQuery(jpql.toString(), String.class);
+    // Newest first and capped in SQL (qits-3649): a project's renames are few, and the newest
+    // MAX_LIMIT of them hold every name it can still be asked by.
+    jpql.append(") order by e.occurredAt desc, e.id desc");
+    var query =
+        getEntityManager()
+            .createQuery(jpql.toString(), String.class)
+            .setMaxResults(EventQuery.MAX_LIMIT);
     for (int i = 0; i < patterns.size(); i++) {
       query.setParameter("p" + i, patterns.get(i));
     }

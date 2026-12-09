@@ -516,6 +516,9 @@ class EventServiceTest extends EventsTestSupport {
     // The clamp is silent-safe: the response says what it returned and whether more exist, so a
     // client asking loosely for 5,000 rows is answered rather than corrected.
     assertEquals(EventQuery.MAX_LIMIT, EventQuery.of(null, null, null, null, "5000").limit());
+    // qits-3649: the cap itself, so raising it is a decision a test has to be changed for.
+    assertEquals(500, EventQuery.MAX_LIMIT);
+    assertEquals(500, EventQuery.of(null, null, null, null, "501").limit());
 
     assertThrows(
         BadRequestException.class, () -> EventQuery.of(null, null, null, null, "0"));

@@ -243,9 +243,17 @@ payloads and descriptions past **1 MiB**, so it can hold fewer than `limit` rows
 route reads the matching rows' ids and sizes first and loads only the rows that make the cut — the log
 holds commit messages of up to 1.8 MiB, and a page bounded by `limit` alone ran the heap out.
 
+A page is answered **whole or not at all** (qits-3649). It is serialized completely before its status
+line is written and carries a `Content-Length`, so a failure while serializing is a `500` a consumer
+retries from the same cursor, and a failure while writing resets the stream rather than ending a
+`200` early. Before, the page streamed out through an 8 KiB buffer, and when the heap ran out
+half-way through, qits-projects and qits-ci parsed 200s that stopped mid-JSON. Every read behind the
+list is bounded in SQL: the id read by `limit + 1`, the row load by the ids that made the page (one
+statement shape for every page size), `?parentId=` and the project-name lookup by the `limit` cap.
+
 | | |
 |---|---|
-| `limit` | page size in rows, at most; the 1 MiB byte budget can end a page sooner. Absent is **200**, above **1000** is 1000, anything that is not a whole number ≥ 1 is a `400`. The clamp is silent-safe: the page says what it holds and whether more exist |
+| `limit` | page size in rows, at most; the 1 MiB byte budget can end a page sooner. Absent is **200**, above **500** is 500 (qits-3649), anything that is not a whole number ≥ 1 is a `400`. The clamp is silent-safe: the page says what it holds and whether more exist |
 | `cursor` | `<occurredAt>,<id>` — the last row of the previous page |
 | `name` | comma-separated, the **same vocabulary** a subscribe frame names, so a filter means one thing live and one thing historically |
 | `since` | inclusive lower bound on `occurredAt`. There is deliberately no `until`: the cursor **is** the upper bound |
