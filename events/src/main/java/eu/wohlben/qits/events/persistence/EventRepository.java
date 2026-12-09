@@ -7,6 +7,7 @@ import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import io.quarkus.panache.common.Parameters;
 import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +42,14 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
       Sort.by("occurredAt", Sort.Direction.Ascending).and("id", Sort.Direction.Ascending);
 
   /**
+   * Oldest first by when this log stored the row, then by id — {@link EventOrder#STORED}, the order
+   * a durable consumer's watermark can trust (qits-3633). {@code createdAt} ties far less than
+   * {@code occurredAt} does, but it can, so the id makes it total exactly as above.
+   */
+  private static final Sort FIRST_STORED =
+      Sort.by("createdAt", Sort.Direction.Ascending).and("id", Sort.Direction.Ascending);
+
+  /**
    * One page of the log, and whether more rows lie past it.
    *
    * @param events the rows, in the page's order
@@ -67,6 +76,16 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
    * simply one row shorter, and the cursor of its last row is still a true watermark.
    */
   public Page listPage(EventQuery query, long maxBytes) {
+    return listPage(query, maxBytes, null);
+  }
+
+  /**
+   * As {@link #listPage(EventQuery, long)}, and for {@link EventOrder#STORED} only rows stored at or
+   * before {@code settledBefore}: a row whose insert is still in flight can commit with a {@code
+   * created_at} earlier than one already visible, and holding the newest few seconds back is what
+   * stops a reader from paging past it. Null holds nothing back; the other orders ignore it.
+   */
+  public Page listPage(EventQuery query, long maxBytes, Instant settledBefore) {
     List<String> clauses = new ArrayList<>();
     Parameters parameters = new Parameters();
 
@@ -106,7 +125,15 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
               ? alternatives.get(0)
               : "(" + String.join(" or ", alternatives) + ")");
     }
-    boolean ascending = query.order() == EventOrder.ASC;
+    boolean stored = query.order() == EventOrder.STORED;
+    boolean ascending = query.order() == EventOrder.ASC || stored;
+    // The column the order and the cursor's instant half run on: the publisher's clock, or this
+    // log's own for the stored order.
+    String at = stored ? "createdAt" : "occurredAt";
+    if (stored && settledBefore != null) {
+      clauses.add("createdAt <= :settledBefore");
+      parameters.and("settledBefore", settledBefore);
+    }
     if (query.cursor() != null) {
       // The composite predicate: strictly past the cursor's instant, or the same instant and an id
       // past its id. This is the half a scalar `before=<occurredAt>` cursor cannot express, and the
@@ -115,15 +142,15 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
       // turned round, so the row the cursor names is excluded either way and nothing beside it is.
       String past = ascending ? ">" : "<";
       clauses.add(
-          "(occurredAt " + past + " :cursorAt"
-              + " or (occurredAt = :cursorAt and id " + past + " :cursorId))");
+          "(" + at + " " + past + " :cursorAt"
+              + " or (" + at + " = :cursorAt and id " + past + " :cursorId))");
       parameters.and("cursorAt", query.cursor().occurredAt()).and("cursorId", query.cursor().id());
     }
 
     // `1 = 1` is the unfiltered reading. Panache appends the sort to a where clause, so there has to
     // be one to append to.
     String where = clauses.isEmpty() ? "1 = 1" : String.join(" and ", clauses);
-    Sort sort = ascending ? OLDEST_FIRST : NEWEST_FIRST;
+    Sort sort = stored ? FIRST_STORED : ascending ? OLDEST_FIRST : NEWEST_FIRST;
     // The same total order as OLDEST_FIRST / NEWEST_FIRST, spelled for a hand-written select.
     String direction = ascending ? "asc" : "desc";
     var sizes =
@@ -132,7 +159,7 @@ public class EventRepository implements PanacheRepositoryBase<Event, String> {
                 "select e.id, octet_length(coalesce(e.payload, ''))"
                     + " + octet_length(coalesce(e.description, ''))"
                     + " from Event e where " + where
-                    + " order by e.occurredAt " + direction + ", e.id " + direction,
+                    + " order by e." + at + " " + direction + ", e.id " + direction,
                 Object[].class)
             .setMaxResults(query.limit() + 1);
     parameters.map().forEach(sizes::setParameter);

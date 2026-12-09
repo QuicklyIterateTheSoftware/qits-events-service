@@ -282,6 +282,13 @@ The list route pages, and two of its properties are easy to undo by accident:
   naming the parameter, like every other filter — falling back to `desc` would answer a catch-up
   consumer with the head of the log and let it record a watermark it never reached. `EventOrder`
   holds the reasoning and the parsing.
+- **`?order=stored` is what a durable consumer pages by, not `asc`** (qits-3633): `(createdAt asc,
+  id asc)`, the order rows became readable in. An outbox stores a retried row with its original
+  `occurredAt` minutes after later rows, and an `asc` watermark had already read past it — four
+  verdicts were lost that way on 2026-12-09. Its cursor is a bare event id (resolved to that row's
+  `createdAt`; unknown is a 400) or the `<createdAt>,<id>` its `nextCursor` hands back. Rows stored
+  within `qits.events.stored-settle` (5s) are held back: `created_at` is stamped at persist, not
+  commit, so a slow insert could otherwise become visible behind a row a reader already passed.
 
 `EventQuery` parses every filter, and the boundary hands it the caller's **text**: `limit`, `since`,
 `q`, `cursor`, `order` and `name` are all `String` `@QueryParam`s, and `attr` is a repeatable `List<String>` of

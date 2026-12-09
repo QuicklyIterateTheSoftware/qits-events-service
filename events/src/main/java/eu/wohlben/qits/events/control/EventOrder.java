@@ -28,7 +28,26 @@ public enum EventOrder {
   DESC,
 
   /** Oldest first — the direction a durable consumer catches up in, from its watermark forward. */
-  ASC;
+  ASC,
+
+  /**
+   * Oldest first <b>by when this log stored the row</b> — {@code created_at}, then id — rather than
+   * by when the publisher says it happened (qits-3633).
+   *
+   * <p>{@link #ASC} is the wrong axis for a watermark. A publisher's outbox retries a row it could
+   * not deliver with its original {@code occurredAt}, so a row can be stored minutes after rows that
+   * happened later — measured on 2026-12-09: four {@code BuildSuccessful} rows of 08:03-08:04
+   * stored at 08:05:40-45, after one of 08:05:29 had been stored at 08:05:39. A consumer paging by
+   * {@code occurredAt} had already read past 08:05:29, so the four landed below its watermark and
+   * were never offered. Storage order is the order rows become readable in, so a watermark on it
+   * can only be overtaken by rows that are genuinely new.
+   *
+   * <p>Its cursor is the id of the last row handled — the log resolves where that row was stored —
+   * or the {@code <createdAt>,<id>} pair a page hands back. Rows stored within the last few seconds
+   * are held back (see {@code EventService}) so that a slower concurrent insert, whose {@code
+   * created_at} is earlier than a row that committed first, cannot be paged past either.
+   */
+  STORED;
 
   /**
    * The caller's {@code ?order=} text, or {@link #DESC} when there is none.
@@ -53,6 +72,9 @@ public enum EventOrder {
     if (spelling.equals("desc")) {
       return DESC;
     }
-    throw new BadRequestException("order must be asc or desc");
+    if (spelling.equals("stored")) {
+      return STORED;
+    }
+    throw new BadRequestException("order must be asc, desc or stored");
   }
 }

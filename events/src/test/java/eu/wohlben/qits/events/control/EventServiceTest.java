@@ -344,6 +344,7 @@ class EventServiceTest extends EventsTestSupport {
     // Case is not part of the vocabulary: the two spellings could not mean different things.
     assertEquals(EventOrder.ASC, EventOrder.parse("ASC"));
     assertEquals(EventOrder.ASC, EventOrder.parse(" asc "));
+    assertEquals(EventOrder.STORED, EventOrder.parse("Stored"));
     // Absent is byte-for-byte what the route always answered.
     assertEquals(
         EventQuery.of(null, null, null, null, null),
@@ -594,5 +595,70 @@ class EventServiceTest extends EventsTestSupport {
     Event event = eventService.create("By hand", null, null, null, null, null, PUBLISHER, SENDER);
     assertEquals(SENDER, event.sender);
     inFreshTx(() -> assertEquals(SENDER, eventService.get(event.id).sender));
+  }
+
+  @Test
+  void theStoredOrderOffersARowStoredLateThatAnOccurredAtCursorHadAlreadyPassed() {
+    // qits-3633, the 2026-12-09 shape: a verdict that happened at 08:05:29 is stored first, then an
+    // outbox retry stores one that happened at 08:03:03. A watermark on occurredAt that finished on
+    // the first row has nothing left to read; a watermark on the storage order reads the second.
+    Event early = eventService.create(
+        "BuildSuccessful", Instant.parse("2026-12-09T08:05:29.554712Z"), null, null, null, null, PUBLISHER, SENDER);
+    Event late = eventService.create(
+        "BuildSuccessful", Instant.parse("2026-12-09T08:03:03.566409Z"), null, null, null, null, PUBLISHER, SENDER);
+
+    String byOccurrence = new EventCursor(early.occurredAt, early.id).format();
+    assertEquals(
+        List.of(),
+        ids(eventService.list(EventQuery.of("BuildSuccessful", null, null, byOccurrence, null, List.of(), "asc"))),
+        "the occurredAt cursor is past the late row: the hole this order exists to close");
+
+    EventService.EventPage first =
+        eventService.list(EventQuery.of("BuildSuccessful", null, null, null, "1", List.of(), "stored"));
+    assertEquals(List.of(early.id), ids(first));
+    assertNotNull(first.nextCursor());
+
+    // A durable consumer resumes from the bare id it kept as its watermark ...
+    assertEquals(
+        List.of(late.id),
+        ids(eventService.list(EventQuery.of("BuildSuccessful", null, null, early.id, null, List.of(), "stored"))));
+    // ... and the page's own <createdAt>,<id> cursor resumes at the same place.
+    EventService.EventPage second =
+        eventService.list(
+            EventQuery.of("BuildSuccessful", null, null, first.nextCursor().format(), null, List.of(), "stored"));
+    assertEquals(List.of(late.id), ids(second));
+    assertNull(second.nextCursor(), "the last page says so");
+  }
+
+  @Test
+  void theStoredOrderHoldsBackRowsStoredWithinTheSettleWindow() {
+    // A row persisted but not yet committed can carry a created_at earlier than one already visible;
+    // the newest seconds are held back so no reader pages past it. A settle line before the rows
+    // were stored hides them, and reaching the head of what is settled is an ordinary last page.
+    eventService.create("Fresh", Instant.parse("2026-12-09T08:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    EventQuery stored = EventQuery.of(null, null, null, null, null, List.of(), "stored");
+
+    EventService.EventPage held = eventService.list(stored, Instant.now().minusSeconds(3600));
+    assertEquals(List.of(), ids(held));
+    assertNull(held.nextCursor());
+    assertEquals(List.of("Fresh"), names(eventService.list(stored, Instant.now())));
+    // The other orders know no settle line: a person reading the log sees the row at once.
+    assertEquals(
+        List.of("Fresh"),
+        names(eventService.list(EventQuery.of(null, null, null, null, null, List.of(), "asc"),
+            Instant.now().minusSeconds(3600))));
+  }
+
+  @Test
+  void aStoredCursorNamingNoRowIsABadRequest() {
+    // A watermark is an id this log handed out; a stranger is a client error, and guessing a
+    // position would replay or skip history.
+    assertThrows(
+        BadRequestException.class,
+        () -> eventService.list(EventQuery.of(null, null, null, "01a25b11-0000-7000-8000-000000000000", null, List.of(), "stored")));
+    // A bare id is not a cursor in the occurredAt orders: their shape is unchanged.
+    assertThrows(
+        BadRequestException.class,
+        () -> EventQuery.of(null, null, null, "01a25b11-0000-7000-8000-000000000000", null, List.of(), "asc"));
   }
 }

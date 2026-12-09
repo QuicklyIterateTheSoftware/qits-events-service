@@ -126,14 +126,15 @@ public record EventQuery(
       List<String> attr,
       String order,
       String environment) {
+    EventOrder direction = EventOrder.parse(order);
     return new EventQuery(
         namesOf(name),
         sinceOf(since),
         searchOf(q),
         attrFiltersOf(attr),
         environmentOf(environment),
-        EventCursor.parse(cursor),
-        EventOrder.parse(order),
+        direction == EventOrder.STORED ? EventCursor.parseStored(cursor) : EventCursor.parse(cursor),
+        direction,
         limitOf(limit));
   }
 
@@ -225,6 +226,11 @@ public record EventQuery(
       throw new BadRequestException("attr accepts at most " + MAX_ATTR_FILTERS + " filters");
     }
     return List.copyOf(filters);
+  }
+
+  /** This query resuming after another cursor — how a bare stored-order id is resolved. */
+  public EventQuery withCursor(EventCursor resolved) {
+    return new EventQuery(names, since, search, attrFilters, environment, resolved, order, limit);
   }
 
   /** This query with its attribute filters replaced — how {@link ProjectNames} widens them. */

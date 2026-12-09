@@ -25,6 +25,9 @@ import java.time.temporal.ChronoUnit;
  * <p>The instant is truncated to microseconds on the way in for the same reason a published event's
  * is (see {@code EventService}): the column is {@code timestamp(6)}, so a cursor carrying
  * nanoseconds would compare against a value the database rounded and skip a row.
+ *
+ * <p>In {@link EventOrder#STORED} the instant half is the row's {@code createdAt}, not its {@code
+ * occurredAt}: a cursor names a row by its position in the order the page runs in (qits-3633).
  */
 public record EventCursor(Instant occurredAt, String id) {
 
@@ -53,6 +56,27 @@ public record EventCursor(Instant occurredAt, String id) {
       throw new BadRequestException("cursor must name the id of the last row of the page");
     }
     return new EventCursor(at, rowId);
+  }
+
+  /**
+   * A {@link EventOrder#STORED} cursor: the {@code <createdAt>,<id>} pair a stored-order page hands
+   * back, or a <b>bare event id</b>, which is what a durable consumer keeps as its watermark. A bare
+   * id comes back with a null instant, and {@code EventService} resolves it to where that row was
+   * stored. A comma always splits, as in {@link #parse}: an id never contains one.
+   */
+  public static EventCursor parseStored(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    if (raw.indexOf(',') >= 0) {
+      return parse(raw);
+    }
+    return new EventCursor(null, raw.trim());
+  }
+
+  /** Whether this is a bare id still to be resolved to the row's stored instant. */
+  public boolean unresolved() {
+    return occurredAt == null;
   }
 
   /** The text a client sends back as {@code ?cursor=}. */

@@ -93,6 +93,14 @@ public class EventController {
    *       so a tie splits across a page boundary exactly as safely; see {@code EventOrder}. Anything
    *       that is neither spelling is a 400 naming the parameter, because answering with the
    *       opposite direction would let a catch-up consumer record a watermark it never reached.
+   *   <li>{@code ?order=stored} — oldest first <b>by when this log stored the row</b>, then id
+   *       (qits-3633). The order a durable consumer's watermark can trust: a publisher's outbox
+   *       stores a retried row with its original {@code occurredAt} minutes after rows that
+   *       happened later, and an {@code asc} watermark has already read past it. Its {@code
+   *       cursor} is a bare event id — the last row the consumer handled — or the {@code
+   *       <createdAt>,<id>} this order's {@code nextCursor} hands back; an id the log does not
+   *       hold is a 400. Rows stored in the last few seconds are held back, so a concurrent insert
+   *       that commits late cannot be paged past.
    *   <li>{@code ?name=A,B} — the same vocabulary the stream's subscribe frame uses, so a filter
    *       means one thing live and historically. {@code GET /events/names} lists it.
    *   <li>{@code ?since=} — an inclusive lower bound on {@code occurredAt}. There is no upper bound

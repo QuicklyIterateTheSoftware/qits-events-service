@@ -11,10 +11,12 @@ import eu.wohlben.qits.id.Ids;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * The event log's behaviour: read it, record into it, and — since this context became the platform's
@@ -35,6 +37,16 @@ import java.util.Objects;
 public class EventService {
 
   @Inject EventRepository eventRepository;
+
+  /**
+   * How long a freshly stored row is held back from an {@link EventOrder#STORED} page (qits-3633).
+   * {@code created_at} is stamped when the row is persisted, not when it commits, so for a moment a
+   * row can become visible after a later-stamped one already was; a reader that paged past the
+   * later one would never see it. Five seconds is orders of magnitude above an insert's commit
+   * latency and costs only catch-up latency — the live stream delivers the row at once.
+   */
+  @ConfigProperty(name = "qits.events.stored-settle", defaultValue = "PT5S")
+  Duration storedSettle;
 
   /** Widens a {@code projectid} filter to every name of its project (qits-2947). */
   @Inject ProjectNames projectNames;
@@ -79,15 +91,37 @@ public class EventService {
    * (qits-3599).
    */
   public EventPage list(EventQuery query) {
+    return list(query, Instant.now().minus(storedSettle));
+  }
+
+  /**
+   * As {@link #list(EventQuery)}, with the stored order's settle line given rather than taken from
+   * the clock — the seam a test of the hold-back uses.
+   *
+   * <p>A {@link EventOrder#STORED} cursor that is a bare id is resolved here to where that row was
+   * stored. An id the log does not hold is a 400: it is a value this log handed out, so a stranger
+   * is a client error, and guessing a position would either replay or skip history.
+   */
+  EventPage list(EventQuery query, Instant settledBefore) {
+    boolean stored = query.order() == EventOrder.STORED;
+    if (stored && query.cursor() != null && query.cursor().unresolved()) {
+      Event row = eventRepository.findById(query.cursor().id());
+      if (row == null) {
+        throw new BadRequestException("cursor names no event in the log: " + query.cursor().id());
+      }
+      query = query.withCursor(new EventCursor(row.createdAt, row.id));
+    }
     EventRepository.Page rows =
-        eventRepository.listPage(projectNames.widen(query), EventQuery.MAX_PAGE_BYTES);
+        eventRepository.listPage(
+            projectNames.widen(query), EventQuery.MAX_PAGE_BYTES, stored ? settledBefore : null);
     boolean more = rows.more();
     List<Event> page = List.copyOf(rows.events());
     if (!more || page.isEmpty()) {
       return new EventPage(page, null);
     }
     Event last = page.get(page.size() - 1);
-    return new EventPage(page, new EventCursor(last.occurredAt, last.id));
+    return new EventPage(
+        page, new EventCursor(stored ? last.createdAt : last.occurredAt, last.id));
   }
 
   /** The first page at the default size — the whole log, while the log is smaller than a page. */

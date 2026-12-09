@@ -380,6 +380,42 @@ class EventApiTest {
   }
 
   @Test
+  void orderStoredResumesFromABareIdInTheOrderRowsWereStored() {
+    // qits-3633: a row stored late, with an occurredAt older than one already stored, comes AFTER
+    // it in the stored order — and a consumer resumes from the bare id it kept as its watermark.
+    String nonce = nonce();
+    String stem = "StoredWalk" + System.nanoTime();
+    String first = create(stem + "-happened-later", "2026-12-09T08:05:29Z", payloadWith(nonce), null);
+    create(stem + "-stored-later", "2026-12-09T08:03:03Z", payloadWith(nonce), null);
+
+    given()
+        .queryParam("q", nonce)
+        .queryParam("order", "stored")
+        .when()
+        .get("/events/api/events")
+        .then()
+        .statusCode(200)
+        .body("events.name", contains(stem + "-happened-later", stem + "-stored-later"));
+    given()
+        .queryParam("q", nonce)
+        .queryParam("order", "stored")
+        .queryParam("cursor", first)
+        .when()
+        .get("/events/api/events")
+        .then()
+        .statusCode(200)
+        .body("events.name", contains(stem + "-stored-later"))
+        .body("nextCursor", nullValue());
+    given()
+        .queryParam("order", "stored")
+        .queryParam("cursor", "01a25b11-0000-7000-8000-000000000000")
+        .when()
+        .get("/events/api/events")
+        .then()
+        .statusCode(400);
+  }
+
+  @Test
   void orderAscWalksTheLogOldestFirstFromAWatermark() {
     // The catch-up read: a durable consumer keeps the last row it handled and pages FORWARD from it
     // to the head. Same route, same cursor value, same end-of-log signal — the direction is the only

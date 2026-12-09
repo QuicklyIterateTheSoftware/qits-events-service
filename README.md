@@ -223,7 +223,7 @@ It is a query parameter on the route that already exists.
 ## Reading the log
 
     GET /events/api/events?limit=200&cursor=<occurredAt>,<id>&name=A,B&since=<instant>&q=<text>
-                          &attr=<key>=<value>&attr=<key>=<value>&order=asc|desc
+                          &attr=<key>=<value>&attr=<key>=<value>&order=asc|desc|stored
     GET /events/api/events/names   → { "names": ["BuildSuccessful", "SCMRelease", …] }
 
 The list answers a **page**, and its envelope grew one field:
@@ -278,6 +278,15 @@ verbatim; the row it names is excluded and nothing beside it is. Every filter co
 a request that says nothing about order gets exactly what it always got. An `order` this service
 cannot read is a `400` rather than a fallback to `desc`: answering a catch-up consumer with the head
 of the log would let it record a watermark it never reached.
+
+**`order=stored` is what a durable consumer actually catches up by** (qits-3633). `asc` runs on the
+publisher's `occurredAt`, and a publisher's outbox stores a retried row with that original instant
+minutes after rows that happened later — so an `asc` watermark has already read past it, and the row
+is never offered. `stored` pages `(createdAt asc, id asc)`, the order rows became readable in. Its
+`cursor` is a bare event id, the last row the consumer handled, or the `<createdAt>,<id>` its own
+`nextCursor` hands back; an id the log does not hold is a `400`. Rows stored within the last five
+seconds (`qits.events.stored-settle`) are held back, because `created_at` is stamped at persist rather
+than at commit and a slow insert could otherwise appear behind a row a reader already passed.
 
 **`q` searches the payload as a string and parses nothing.** There is no one key that means "which
 repository" — a build names it under `repoId`, a release under `repository` — so `q=qits-stt` finds
