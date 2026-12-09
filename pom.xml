@@ -75,7 +75,7 @@
         <qits.landing-app-pacts-qits-events-service.version>2026.1201.111421</qits.landing-app-pacts-qits-events-service.version>
         <qits.idp-service-pacts-qits-events-service.version>2026.1209.101531</qits.idp-service-pacts-qits-events-service.version>
         <qits.network-access-service-pacts-qits-events-service.version>2026.1209.12815</qits.network-access-service-pacts-qits-events-service.version>
-        <qits.agents-service-pacts-qits-events-service.version>2026.1209.50724</qits.agents-service-pacts-qits-events-service.version>
+        <qits.agents-service-pacts-qits-events-service.version>2026.1209.112338</qits.agents-service-pacts-qits-events-service.version>
         <qits.observability-service-pacts-qits-events-service.version>2026.1209.95405</qits.observability-service-pacts-qits-events-service.version>
         <qits.githost-goservice-pacts-qits-events-service.version>2026.1208.230120</qits.githost-goservice-pacts-qits-events-service.version>
         <qits.artifacts-service-pacts-qits-events-service.version>2026.1209.102943</qits.artifacts-service-pacts-qits-events-service.version>
