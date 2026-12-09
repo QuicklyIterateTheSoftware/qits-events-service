@@ -620,4 +620,150 @@ class EventPublishApiTest {
         .body("event.originTraceId", nullValue())
         .body("event.onBehalfOf", nullValue());
   }
+
+  // --- sender, the authenticated source (qits-3552) -------------------------------------------
+
+  /** This class's {@code @TestSecurity} user: the subject every write here is stamped with. */
+  private static final String CALLER = "qits-ci";
+
+  /** A row as another caller's PUT would have left it, written past the boundary. */
+  private static void storedBy(String id, String name, String sender) {
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              Event row = new Event();
+              row.id = id;
+              row.name = name;
+              row.occurredAt = Instant.parse("2026-07-31T12:46:03Z");
+              row.payload = "{\"branch\":\"main\",\"commitSha\":\"abc123\",\"repoId\":\"qits-ci\"}";
+              row.environment = "dev";
+              row.publisher = CI;
+              row.sender = sender;
+              row.persist();
+            });
+  }
+
+  @Test
+  void aPublishIsStampedWithTheCallersSubjectWhateverThePublisherSays() {
+    // publisher is a claim in its own vocabulary; sender is who authenticated. Never compared.
+    String id = UUID.randomUUID().toString();
+    String body = stamped("BuildSuccessful", "2026-07-31T12:46:03Z", PAYLOAD, "somebody-else:entirely");
+
+    put(id, body)
+        .then()
+        .statusCode(201)
+        .body("event.publisher", equalTo("somebody-else:entirely"))
+        .body("event.sender", equalTo(CALLER));
+    given()
+        .when()
+        .get("/events/api/events/" + id)
+        .then()
+        .statusCode(200)
+        .body("event.sender", equalTo(CALLER));
+  }
+
+  @Test
+  void aReplayByTheSameSenderIsTwoHundred() {
+    String id = UUID.randomUUID().toString();
+    String body = stamped("BuildSuccessful", "2026-07-31T12:46:03Z", PAYLOAD, CI);
+    put(id, body).then().statusCode(201).body("event.sender", equalTo(CALLER));
+    put(id, body).then().statusCode(200).body("event.sender", equalTo(CALLER));
+  }
+
+  @Test
+  @TestSecurity(user = "qits-projects", roles = {"qits:system", "qits:admin"})
+  void aReplayOfAnotherSendersIdIsFourOhThreeAndWritesNothing() {
+    String id = UUID.randomUUID().toString();
+    storedBy(id, "BuildSuccessful", CALLER);
+    String updatedAt =
+        given().when().get("/events/api/events/" + id).then().extract().path("event.updatedAt");
+
+    // The very bytes the sender would replay — and different bytes too: the sender is checked
+    // before the fields, so a cross-sender replay is 403 and never the 400 a reused UUID gets.
+    put(id, stamped("BuildSuccessful", "2026-07-31T12:46:03Z", PAYLOAD, CI))
+        .then()
+        .statusCode(403)
+        .contentType(ContentType.JSON)
+        .body("message", notNullValue());
+    put(id, stamped("SomethingElse", "2026-07-31T12:46:04Z", null, "forged"))
+        .then()
+        .statusCode(403);
+
+    given()
+        .when()
+        .get("/events/api/events/" + id)
+        .then()
+        .statusCode(200)
+        .body("event.sender", equalTo(CALLER))
+        .body("event.name", equalTo("BuildSuccessful"))
+        .body("event.publisher", equalTo(CI))
+        .body("event.updatedAt", equalTo(updatedAt));
+  }
+
+  @Test
+  void aReplayOntoARowStoredBeforeSendersIsComparedOnItsFieldsAlone() {
+    // A row written before qits-3552 has no sender: it is not compared, and not backfilled.
+    String id = UUID.randomUUID().toString();
+    storedBy(id, "BuildSuccessful", null);
+
+    put(id, stamped("BuildSuccessful", "2026-07-31T12:46:03Z", PAYLOAD, CI))
+        .then()
+        .statusCode(200)
+        .body("event", hasKey("sender"))
+        .body("event.sender", nullValue());
+    given().when().get("/events/api/events/" + id).then().body("event.sender", nullValue());
+    // ... and the field comparison applies exactly as before.
+    put(id, stamped("SomethingElse", "2026-07-31T12:46:03Z", PAYLOAD, CI))
+        .then()
+        .statusCode(400);
+  }
+
+  @Test
+  void aSenderInTheBodyIsIgnoredAndNeverStored() {
+    // Neither request record has a sender field, and unknown properties are ignored (Quarkus'
+    // default, quarkus.jackson.fail-on-unknown-properties=false) — so a forged one is not a 400, it
+    // is simply not read.
+    String id = UUID.randomUUID().toString();
+    String forged =
+        "{\"name\":\"BuildSuccessful\",\"occurredAt\":\"2026-07-31T12:46:03Z\",\"publisher\":\""
+            + CI
+            + "\",\"sender\":\"dev-qits-projects\"}";
+    put(id, forged).then().statusCode(201).body("event.sender", equalTo(CALLER));
+    given()
+        .when()
+        .get("/events/api/events/" + id)
+        .then()
+        .body("event.sender", equalTo(CALLER));
+
+    given()
+        .contentType(ContentType.JSON)
+        .body("{\"name\":\"ByHand\",\"publisher\":\"" + CI + "\",\"sender\":\"dev-qits-projects\"}")
+        .when()
+        .post("/events/api/events")
+        .then()
+        .statusCode(200)
+        .body("event.sender", equalTo(CALLER));
+  }
+
+  @Test
+  @TestSecurity(user = "a-desk-person", roles = {"qits:desk", "qits:admin"})
+  void theManualCreateStoresTheCallersSubject() {
+    String id =
+        given()
+            .contentType(ContentType.JSON)
+            .body("{\"name\":\"ByHand\",\"publisher\":\"" + CI + "\"}")
+            .when()
+            .post("/events/api/events")
+            .then()
+            .statusCode(200)
+            .body("event.sender", equalTo("a-desk-person"))
+            .extract()
+            .path("event.id");
+    given()
+        .when()
+        .get("/events/api/events/" + id)
+        .then()
+        .statusCode(200)
+        .body("event.sender", equalTo("a-desk-person"));
+  }
 }

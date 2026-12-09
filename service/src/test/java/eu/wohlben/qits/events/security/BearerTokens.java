@@ -62,6 +62,24 @@ public final class BearerTokens {
     return token(ISSUER, subject, PLATFORM_AUDIENCE, privateKey(), roles);
   }
 
+  /**
+   * A machine token for {@code subject} that also carries a {@code preferred_username} naming
+   * somebody else — which quarkus-oidc's default principal chain (upn, preferred_username, sub)
+   * would pick over {@code sub}. Used to prove the shipped {@code principal-claim=sub} (qits-3552).
+   */
+  static String tokenWithUsername(String subject, String preferredUsername, String... roles) {
+    return Jwt.claims()
+        .issuer(ISSUER)
+        .subject(subject)
+        .preferredUserName(preferredUsername)
+        .audience(Set.of(PLATFORM_AUDIENCE))
+        .groups(Set.of(roles))
+        .expiresIn(Duration.ofMinutes(5))
+        .jws()
+        .keyId(KEY_ID)
+        .sign(privateKey());
+  }
+
   /** The same token, addressed to {@code audience} instead. */
   static String tokenFor(String audience, String... roles) {
     return token(ISSUER, audience, privateKey(), roles);

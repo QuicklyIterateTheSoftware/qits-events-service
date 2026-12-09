@@ -22,13 +22,16 @@ class EventServiceTest extends EventsTestSupport {
 
   private static final String PUBLISHER = "eu.wohlben.qits:qits-events-test";
 
+  /** The authenticated caller the boundary would hand in (qits-3552). */
+  private static final String SENDER = "dev-qits-events-test";
+
   @Inject EventService eventService;
 
   @Test
   void createReadDelete() {
     Instant when = Instant.parse("2026-07-31T09:00:00Z");
     Event event =
-        eventService.create("Deployed qits-events", when, "{\"version\":\"1\"}", "First boot", null, null, PUBLISHER);
+        eventService.create("Deployed qits-events", when, "{\"version\":\"1\"}", "First boot", null, null, PUBLISHER, SENDER);
     assertNotNull(event.id);
     assertEquals(when, event.occurredAt);
     assertNotNull(event.createdAt);
@@ -47,14 +50,14 @@ class EventServiceTest extends EventsTestSupport {
   void aManuallyRecordedEventNeedsNoPayload() {
     // The POST path stays what it was: a name and a time are the whole of what an event must have,
     // and the bus's structured half is optional rather than a new obligation on a person.
-    Event event = eventService.create("By hand", Instant.parse("2026-07-31T09:00:00Z"), null, null, null, null, PUBLISHER);
+    Event event = eventService.create("By hand", Instant.parse("2026-07-31T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
     assertNull(event.payload);
   }
 
   @Test
   void anOmittedOccurredAtDefaultsToNow() {
     Instant before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-    Event event = eventService.create("Right now", null, null, null, null, null, PUBLISHER);
+    Event event = eventService.create("Right now", null, null, null, null, null, PUBLISHER, SENDER);
     assertFalse(event.occurredAt.isBefore(before));
   }
 
@@ -62,7 +65,7 @@ class EventServiceTest extends EventsTestSupport {
   void anEventMayBeRecordedInThePast() {
     // The normal case, not an edge one: a log is mostly written after the fact.
     Instant longAgo = Instant.parse("2020-01-01T00:00:00Z");
-    Event event = eventService.create("Backfilled", longAgo, null, null, null, null, PUBLISHER);
+    Event event = eventService.create("Backfilled", longAgo, null, null, null, null, PUBLISHER, SENDER);
     assertEquals(longAgo, event.occurredAt);
     // ... and the row's own timestamps do not follow it, which is the whole reason there are three.
     assertTrue(event.createdAt.isAfter(longAgo));
@@ -71,9 +74,9 @@ class EventServiceTest extends EventsTestSupport {
   @Test
   void listIsNewestFirstByWhenItHappened() {
     // Insertion order deliberately disagrees with occurrence order — that is what is under test.
-    eventService.create("Middle", Instant.parse("2026-06-01T00:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("Oldest", Instant.parse("2026-01-01T00:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("Newest", Instant.parse("2026-12-01T00:00:00Z"), null, null, null, null, PUBLISHER);
+    eventService.create("Middle", Instant.parse("2026-06-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Oldest", Instant.parse("2026-01-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Newest", Instant.parse("2026-12-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
 
     List<String> names = eventService.list().stream().map(e -> e.name).toList();
     assertEquals(List.of("Newest", "Middle", "Oldest"), names);
@@ -85,10 +88,10 @@ class EventServiceTest extends EventsTestSupport {
     // by hand rarely has one, but a field the bus accepts and this path silently dropped would be
     // two definitions of the envelope hiding behind one entity.
     Instant when = Instant.parse("2026-07-31T09:00:00Z");
-    Event root = eventService.create("Root", when, null, null, null, null, PUBLISHER);
+    Event root = eventService.create("Root", when, null, null, null, null, PUBLISHER, SENDER);
     assertNull(root.parentId);
 
-    Event child = eventService.create("Caused", when, null, null, root.id, null, PUBLISHER);
+    Event child = eventService.create("Caused", when, null, null, root.id, null, PUBLISHER, SENDER);
     assertEquals(root.id, child.parentId);
     assertEquals(
         List.of("Caused"),
@@ -99,10 +102,10 @@ class EventServiceTest extends EventsTestSupport {
   void aHandRecordedEventsCauseIsValidatedTheSameWay() {
     Instant when = Instant.parse("2026-07-31T09:00:00Z");
     assertThrows(
-        BadRequestException.class, () -> eventService.create("Bad cause", when, null, null, "nope", null, PUBLISHER));
+        BadRequestException.class, () -> eventService.create("Bad cause", when, null, null, "nope", null, PUBLISHER, SENDER));
     // Blank is "no value" rather than an error — a client that meant to say nothing, clumsily — and
     // it normalises to null so that "no parent" is ONE value that replays equal to itself.
-    assertNull(eventService.create("Blank cause", when, null, null, "  ", null, PUBLISHER).parentId);
+    assertNull(eventService.create("Blank cause", when, null, null, "  ", null, PUBLISHER, SENDER).parentId);
   }
 
   @Test
@@ -112,9 +115,9 @@ class EventServiceTest extends EventsTestSupport {
     // alone their order is the database's choice, and two identical requests may disagree — which
     // makes rendering unstable before it makes paging lossy.
     Instant tie = Instant.parse("2026-08-01T08:52:23.928965Z");
-    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER);
-    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER);
-    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER);
+    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Sibling", tie, null, null, null, null, PUBLISHER, SENDER);
 
     List<String> ids = eventService.list().stream().map(e -> e.id).toList();
     List<String> descending = ids.stream().sorted(java.util.Comparator.reverseOrder()).toList();
@@ -127,7 +130,7 @@ class EventServiceTest extends EventsTestSupport {
   void aCursorWalksTheWholeLogAndTheLastPageSaysSo() {
     for (int i = 1; i <= 5; i++) {
       eventService.create(
-          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER);
+          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
     }
 
     List<String> walked = new java.util.ArrayList<>();
@@ -154,11 +157,11 @@ class EventServiceTest extends EventsTestSupport {
     // hand back the first one again (older or equal). The composite cursor resumes after a ROW.
     Instant tie = Instant.parse("2026-08-01T08:52:23.928965Z");
     Event newest =
-        eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER);
-    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
-    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
+        eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
+    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
     Event oldest =
-        eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER);
+        eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
 
     EventService.EventPage first = eventService.list(EventQuery.of(null, null, null, null, "2"));
     assertEquals(2, first.events().size());
@@ -191,7 +194,7 @@ class EventServiceTest extends EventsTestSupport {
     // value, same end-of-log signal, opposite order.
     for (int i = 1; i <= 5; i++) {
       eventService.create(
-          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER);
+          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
     }
 
     List<String> walked = new java.util.ArrayList<>();
@@ -216,7 +219,7 @@ class EventServiceTest extends EventsTestSupport {
     // twice by anything without its own dedupe, and a skip would be a lost event.
     for (int i = 1; i <= 3; i++) {
       eventService.create(
-          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER);
+          "Row " + i, Instant.parse("2026-0" + i + "-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
     }
 
     EventService.EventPage first =
@@ -245,11 +248,11 @@ class EventServiceTest extends EventsTestSupport {
     // (newer or equal). The flipped composite predicate resumes after a ROW.
     Instant tie = Instant.parse("2026-08-01T08:52:23.928965Z");
     Event oldest =
-        eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER);
-    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
-    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
+        eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
+    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
     Event newest =
-        eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER);
+        eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
 
     EventService.EventPage first =
         eventService.list(EventQuery.of(null, null, null, null, "2", List.of(), "asc"));
@@ -283,10 +286,10 @@ class EventServiceTest extends EventsTestSupport {
     // One log, two directions, the same rows: the property that makes a catch-up consumer and the
     // SPA agree about what history is.
     Instant tie = Instant.parse("2026-08-01T08:52:23.928965Z");
-    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
-    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER);
-    eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER);
+    Event forkA = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
+    Event forkB = eventService.create("Fork", tie, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Newest", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Oldest", Instant.parse("2026-08-01T08:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
 
     List<String> newestFirst =
         ids(eventService.list(EventQuery.of(null, null, null, null, null, List.of(), "desc")));
@@ -306,10 +309,10 @@ class EventServiceTest extends EventsTestSupport {
   void ascendingComposesWithTheNameAndSinceFilters() {
     // Catch-up is a filtered read: a consumer subscribes to a handful of names and starts from a
     // watermark, so the direction has to compose with every filter rather than replace them.
-    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("SCMRelease", Instant.parse("2026-08-01T09:00:01Z"), null, null, null, null, PUBLISHER);
-    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:02Z"), null, null, null, null, PUBLISHER);
-    eventService.create("BuildSuccessful", Instant.parse("2026-07-01T09:00:00Z"), null, null, null, null, PUBLISHER);
+    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("SCMRelease", Instant.parse("2026-08-01T09:00:01Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:02Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("BuildSuccessful", Instant.parse("2026-07-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
 
     assertEquals(
         3,
@@ -356,9 +359,9 @@ class EventServiceTest extends EventsTestSupport {
     // tie is broken. Written first with one shared instant, it asserted an order that fell through
     // to the id — random UUIDs — and passed twice before failing: the tiebreaker is total, which is
     // the point of it, but it is not the caller's to predict.
-    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("SCMRelease", Instant.parse("2026-08-01T09:00:01Z"), null, null, null, null, PUBLISHER);
-    eventService.create("SoftwareRelease", Instant.parse("2026-08-01T09:00:02Z"), null, null, null, null, PUBLISHER);
+    eventService.create("BuildSuccessful", Instant.parse("2026-08-01T09:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("SCMRelease", Instant.parse("2026-08-01T09:00:01Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("SoftwareRelease", Instant.parse("2026-08-01T09:00:02Z"), null, null, null, null, PUBLISHER, SENDER);
 
     assertEquals(
         List.of("SCMRelease"),
@@ -376,9 +379,9 @@ class EventServiceTest extends EventsTestSupport {
 
   @Test
   void sinceIsAnInclusiveLowerBoundAndThereIsNoUpperOne() {
-    eventService.create("Old", Instant.parse("2026-07-31T23:59:59Z"), null, null, null, null, PUBLISHER);
-    eventService.create("Boundary", Instant.parse("2026-08-01T00:00:00Z"), null, null, null, null, PUBLISHER);
-    eventService.create("New", Instant.parse("2026-08-01T00:00:01Z"), null, null, null, null, PUBLISHER);
+    eventService.create("Old", Instant.parse("2026-07-31T23:59:59Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("Boundary", Instant.parse("2026-08-01T00:00:00Z"), null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("New", Instant.parse("2026-08-01T00:00:01Z"), null, null, null, null, PUBLISHER, SENDER);
 
     assertEquals(
         List.of("New", "Boundary"),
@@ -388,11 +391,11 @@ class EventServiceTest extends EventsTestSupport {
   @Test
   void qIsASubstringOfTheOpaquePayload() {
     Instant when = Instant.parse("2026-08-01T09:00:00Z");
-    eventService.create("Build", when, "{\"repoId\":\"qits-stt\"}", null, null, null, PUBLISHER);
-    eventService.create("Release", when, "{\"repository\":\"qits-stt\"}", null, null, null, PUBLISHER);
-    eventService.create("Package", when, "{\"packageName\":\"qits/qits-stt\"}", null, null, null, PUBLISHER);
-    eventService.create("Elsewhere", when, "{\"repoId\":\"qits-events\"}", null, null, null, PUBLISHER);
-    eventService.create("Payloadless", when, null, null, null, null, PUBLISHER);
+    eventService.create("Build", when, "{\"repoId\":\"qits-stt\"}", null, null, null, PUBLISHER, SENDER);
+    eventService.create("Release", when, "{\"repository\":\"qits-stt\"}", null, null, null, PUBLISHER, SENDER);
+    eventService.create("Package", when, "{\"packageName\":\"qits/qits-stt\"}", null, null, null, PUBLISHER, SENDER);
+    eventService.create("Elsewhere", when, "{\"repoId\":\"qits-events\"}", null, null, null, PUBLISHER, SENDER);
+    eventService.create("Payloadless", when, null, null, null, null, PUBLISHER, SENDER);
 
     // One question, three keys, and no single key that means "which repository" — which is why this
     // searches the string rather than pretending to filter a field.
@@ -412,9 +415,9 @@ class EventServiceTest extends EventsTestSupport {
   void attrFilterMatchesExactFragmentAndAndsAcrossFilters() {
     Instant when = Instant.parse("2026-08-01T09:00:00Z");
     eventService.create(
-        "Daemon", when, "{\"packageName\":\"qits-ci-daemon\",\"packageType\":\"daemon\"}", null, null, null, PUBLISHER);
+        "Daemon", when, "{\"packageName\":\"qits-ci-daemon\",\"packageType\":\"daemon\"}", null, null, null, PUBLISHER, SENDER);
     eventService.create(
-        "Docker", when, "{\"packageName\":\"qits-ci\",\"packageType\":\"docker\"}", null, null, null, PUBLISHER);
+        "Docker", when, "{\"packageName\":\"qits-ci\",\"packageType\":\"docker\"}", null, null, null, PUBLISHER, SENDER);
 
     assertEquals(
         List.of("Daemon"),
@@ -457,9 +460,9 @@ class EventServiceTest extends EventsTestSupport {
   @Test
   void environmentFilterIsAnExactMatchOnTheStampedTier() {
     Instant when = Instant.parse("2026-08-01T09:00:00Z");
-    eventService.create("InDev", when, null, null, null, "dev", PUBLISHER);
-    eventService.create("OnPlatform", when, null, null, null, "platform", PUBLISHER);
-    eventService.create("BeforeTiers", when, null, null, null, null, PUBLISHER);
+    eventService.create("InDev", when, null, null, null, "dev", PUBLISHER, SENDER);
+    eventService.create("OnPlatform", when, null, null, null, "platform", PUBLISHER, SENDER);
+    eventService.create("BeforeTiers", when, null, null, null, null, PUBLISHER, SENDER);
 
     assertEquals(
         List.of("InDev"),
@@ -496,10 +499,10 @@ class EventServiceTest extends EventsTestSupport {
   @Test
   void theVocabularyIsEachNameOnceAlphabetically() {
     Instant when = Instant.parse("2026-08-01T09:00:00Z");
-    eventService.create("SoftwareRelease", when, null, null, null, null, PUBLISHER);
-    eventService.create("BuildSuccessful", when, null, null, null, null, PUBLISHER);
-    eventService.create("BuildSuccessful", when, null, null, null, null, PUBLISHER);
-    eventService.create("SCMRelease", when, null, null, null, null, PUBLISHER);
+    eventService.create("SoftwareRelease", when, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("BuildSuccessful", when, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("BuildSuccessful", when, null, null, null, null, PUBLISHER, SENDER);
+    eventService.create("SCMRelease", when, null, null, null, null, PUBLISHER, SENDER);
 
     assertEquals(List.of("BuildSuccessful", "SCMRelease", "SoftwareRelease"), eventService.names());
   }
@@ -557,7 +560,7 @@ class EventServiceTest extends EventsTestSupport {
 
   @Test
   void blankNameIsRejected() {
-    assertThrows(BadRequestException.class, () -> eventService.create("  ", null, null, null, null, null, PUBLISHER));
+    assertThrows(BadRequestException.class, () -> eventService.create("  ", null, null, null, null, null, PUBLISHER, SENDER));
   }
 
   @Test
@@ -566,12 +569,12 @@ class EventServiceTest extends EventsTestSupport {
       BadRequestException refused =
           assertThrows(
               BadRequestException.class,
-              () -> eventService.create("By hand", null, null, null, null, null, missing));
+              () -> eventService.create("By hand", null, null, null, null, null, missing, SENDER));
       assertEquals("publisher is required", refused.getMessage());
     }
     assertThrows(
         BadRequestException.class,
-        () -> eventService.create("By hand", null, null, null, null, null, "p".repeat(256)));
+        () -> eventService.create("By hand", null, null, null, null, null, "p".repeat(256), SENDER));
     assertEquals(List.of(), eventService.list());
   }
 
@@ -583,5 +586,13 @@ class EventServiceTest extends EventsTestSupport {
   @Test
   void deleteUnknownEventThrowsNotFound() {
     assertThrows(NotFoundException.class, () -> eventService.delete("nope"));
+  }
+
+  @Test
+  void aManualCreateStoresTheSenderItIsHanded() {
+    // qits-3552: the boundary hands in the caller's subject; the publisher stays the claim it is.
+    Event event = eventService.create("By hand", null, null, null, null, null, PUBLISHER, SENDER);
+    assertEquals(SENDER, event.sender);
+    inFreshTx(() -> assertEquals(SENDER, eventService.get(event.id).sender));
   }
 }

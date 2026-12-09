@@ -122,6 +122,14 @@ public class ProviderStates {
   /** The publisher {@link #PUBLISHED_ENVELOPE} names. */
   private static final String PUBLISHED_PUBLISHER = "eu.wohlben.qits:qits-deployments-service";
 
+  /**
+   * The {@code sender} every seeded event is stamped with (qits-3552): the {@code @TestSecurity}
+   * caller of {@code GoldenMasterRecordingTest} and {@code ConsumerPactVerificationTest}. It has to
+   * be that caller, not a client id per publisher: the replay and reused-id states are PUT again by
+   * that caller, and a stored sender that differed would answer 403 before the fields were compared.
+   */
+  private static final String SEEDED_SENDER = "qits-ci";
+
   /** The payload {@link #PUBLISHED_ENVELOPE} carries. */
   private static final String PUBLISHED_PAYLOAD = "{\"application\":\"qits-eventstream-pact\"}";
 
@@ -582,7 +590,8 @@ public class ProviderStates {
         null,
         null,
         null,
-        PUBLISHED_PUBLISHER);
+        PUBLISHED_PUBLISHER,
+        SEEDED_SENDER);
     created.add(eventId);
     return new Setup(Map.of("eventId", eventId), List.of());
   }
@@ -598,7 +607,8 @@ public class ProviderStates {
         null,
         null,
         null,
-        PUBLISHED_PUBLISHER);
+        PUBLISHED_PUBLISHER,
+        SEEDED_SENDER);
     created.add(eventId);
     return new Setup(Map.of("eventId", eventId), List.of());
   }
@@ -1074,7 +1084,14 @@ public class ProviderStates {
       String environment) {
     Event event =
         events.create(
-            name, occurredAt, payload, description, parentId, environment, publisherOf(name));
+            name,
+            occurredAt,
+            payload,
+            description,
+            parentId,
+            environment,
+            publisherOf(name),
+            SEEDED_SENDER);
     created.add(event.id);
     return event;
   }

@@ -53,6 +53,8 @@ components:
           type: string
         onBehalfOf:
           type: string
+        sender:
+          type: string
     Instant:
       type: string
       format: date-time
@@ -374,4 +376,4 @@ paths:
         - qits:agent
 info:
   title: qits-events API
-  version: 2026.1124.223835
+  version: 2026.1208.151428

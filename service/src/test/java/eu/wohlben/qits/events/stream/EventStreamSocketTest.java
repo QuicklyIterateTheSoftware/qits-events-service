@@ -174,7 +174,7 @@ class EventStreamSocketTest {
       String id = record(name, "{\"branch\":\"main\"}");
       JsonNode frame = nextFrame(subscriber);
 
-      // The ten fields of the wire contract, and NOT createdAt/updatedAt: those are this
+      // The eleven fields of the wire contract, and NOT createdAt/updatedAt: those are this
       // database's bookkeeping, not facts about the thing that happened. Their ORDER is no longer
       // part of the contract — both sides bind by name — but the set is, and so is the fact that
       // each new field was APPENDED: a subscriber built against the first five reads the frame it
@@ -192,7 +192,8 @@ class EventStreamSocketTest {
               "environment",
               "publisher",
               "originTraceId",
-              "onBehalfOf"),
+              "onBehalfOf",
+              "sender"),
           fields);
 
       assertEquals(id, frame.get("id").asText());
@@ -268,10 +269,14 @@ class EventStreamSocketTest {
       assertEquals("eu.wohlben.qits:qits-ci-service", frame.get("publisher").asText());
       List<String> fields = new ArrayList<>();
       frame.fieldNames().forEachRemaining(fields::add);
-      // Appended after it since qits-2694: the call chain, so publisher is no longer last.
+      // Appended after it since qits-2694: the call chain, and since qits-3552 the sender, so
+      // publisher is no longer last.
       assertEquals(
-          List.of("publisher", "originTraceId", "onBehalfOf"),
-          fields.subList(fields.size() - 3, fields.size()));
+          List.of("publisher", "originTraceId", "onBehalfOf", "sender"),
+          fields.subList(fields.size() - 4, fields.size()));
+      // The sender is the authenticated caller (this class's @TestSecurity user), whatever the
+      // publisher claims to be.
+      assertEquals("qits-ci", frame.get("sender").asText());
     }
   }
 

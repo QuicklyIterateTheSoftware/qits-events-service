@@ -88,6 +88,27 @@ class BearerAuthTest {
                 .close());
   }
 
+  @Test
+  void aPublishUnderABearerIsStampedWithTheTokensSubject() {
+    // qits-3552: the sender is the token's `sub`, named outright by principal-claim=sub — not a
+    // preferred_username the default chain would have preferred, and not the publisher claim.
+    String id = java.util.UUID.randomUUID().toString();
+    given()
+        .header(
+            "Authorization",
+            bearer(BearerTokens.tokenWithUsername("dev-qits-ci", "not-the-subject", "qits:system")))
+        .contentType("application/json")
+        .body(
+            "{\"name\":\"BearerStamped\",\"occurredAt\":\"2026-07-31T12:46:03Z\","
+                + "\"publisher\":\"eu.wohlben.qits:qits-ci-service\"}")
+        .when()
+        .put("/events/api/events/" + id)
+        .then()
+        .statusCode(201)
+        .body("event.sender", equalTo("dev-qits-ci"))
+        .body("event.publisher", equalTo("eu.wohlben.qits:qits-ci-service"));
+  }
+
   // --- tokens that do not get in ------------------------------------------------------------------
 
   @Test

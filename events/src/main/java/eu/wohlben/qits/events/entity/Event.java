@@ -119,6 +119,21 @@ public class Event extends PanacheEntityBase {
   @Column(name = "on_behalf_of", length = 255)
   public String onBehalfOf;
 
+  /**
+   * Who actually <b>sent</b> the event (qits-3552): the authenticated caller's subject, stamped by
+   * this service from the request's identity on both write paths — a service's client id on the
+   * bus publish ({@code dev-qits-ci}), a person's subject on the manual {@code POST}. Never read
+   * from a request body, so unlike {@link #publisher} — the publisher's own <em>claim</em> about
+   * itself, in a different vocabulary — it cannot be forged by the caller. Null only for an event
+   * stored before the column existed; those rows are not backfilled.
+   *
+   * <p>Outside the replay's field comparison but checked before it: a {@code PUT} replaying an id
+   * whose stored sender is a different caller is a 403 and writes nothing, so one service cannot
+   * replay or probe another's events. A stored null compares nothing.
+   */
+  @Column(length = 255)
+  public String sender;
+
   @CreationTimestamp
   @Column(name = "created_at", nullable = false, updatable = false)
   public Instant createdAt;

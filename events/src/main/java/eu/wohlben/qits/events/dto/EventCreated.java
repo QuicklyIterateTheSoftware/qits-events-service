@@ -11,7 +11,7 @@ import java.time.Instant;
  *
  * <pre>{@code {"id": "<uuid>", "name": "…", "occurredAt": "…", "payload": "…", "description": null,
  * "parentId": null, "environment": null, "publisher": null, "originTraceId": null,
- * "onBehalfOf": null}}</pre>
+ * "onBehalfOf": null, "sender": "dev-qits-ci"}}</pre>
  *
  * <p><b>Their order is not.</b> It was, while there were five of them; the clause is retired now
  * that there are more, because both sides bind by name and the publishing library disables
@@ -34,7 +34,10 @@ import java.time.Instant;
  * eu.wohlben.qits:qits-ci-service}), or null when the event predates the field — likewise: who said
  * it is a fact about the occurrence. {@code originTraceId} and {@code onBehalfOf} — the call chain
  * the event was published in (qits-2694) — are appended after it by the same rule, so a consumer can
- * run its handlers inside the cause's chain. Every key is always emitted, null when absent.
+ * run its handlers inside the cause's chain. {@code sender} (qits-3552) — the authenticated subject
+ * that wrote the event, stamped by this service rather than claimed by the caller — is appended
+ * last by the same rule, so a subscriber can tell a forged {@code publisher} from a real one. Every
+ * key is always emitted, null when absent.
  *
  * <p><b>Fired only on create.</b> An idempotent {@code PUT} that replays an id already stored
  * answers 200 and fires nothing; a subscriber that received the event once must never receive it
@@ -57,4 +60,5 @@ public record EventCreated(
     String environment,
     String publisher,
     String originTraceId,
-    String onBehalfOf) {}
+    String onBehalfOf,
+    String sender) {}

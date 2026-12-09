@@ -1,0 +1,13 @@
+-- Who actually SENT the event (qits-3552): the authenticated caller's subject as this service saw it
+-- on the write — a service's client id on the bus publish (`dev-qits-ci`), a person's subject on the
+-- manual POST. Stamped by this service from the request's identity and never taken from a body, so
+-- it is the one envelope field a caller cannot claim. `publisher` beside it stays what it was: the
+-- publisher's own description of itself (a maven coordinate or an OTEL service name), a claim in a
+-- different vocabulary, never compared with this column.
+--
+-- NULLABLE and no backfill: rows stored before this change were never attributed, and null is the
+-- true value for them rather than a gap to paper over. A replay of such a row does not compare the
+-- sender at all.
+--
+-- No index: nothing filters by it yet.
+alter table event add column sender varchar(255);

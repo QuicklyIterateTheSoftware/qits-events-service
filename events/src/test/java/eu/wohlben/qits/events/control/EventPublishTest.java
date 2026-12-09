@@ -8,6 +8,7 @@ import eu.wohlben.qits.events.control.EventService.PublishOutcome;
 import eu.wohlben.qits.events.control.EventService.Published;
 import eu.wohlben.qits.events.entity.Event;
 import eu.wohlben.qits.events.error.BadRequestException;
+import eu.wohlben.qits.events.error.ForbiddenException;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -25,6 +26,9 @@ class EventPublishTest extends EventsTestSupport {
 
   private static final String CI = "eu.wohlben.qits:qits-ci-service";
 
+  /** The authenticated caller — a client id, a different vocabulary from {@link #CI} (qits-3552). */
+  private static final String SENDER = "dev-qits-ci";
+
   private static final String PAYLOAD =
       "{\"branch\":\"main\",\"commitSha\":\"abc123\",\"repoId\":\"qits-ci\"}";
 
@@ -39,7 +43,7 @@ class EventPublishTest extends EventsTestSupport {
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
 
-    Published published = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI);
+    Published published = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER);
 
     assertEquals(PublishOutcome.CREATED, published.outcome());
     // The id is the PUBLISHER's, not one this service invented — that is the whole mechanism.
@@ -52,9 +56,9 @@ class EventPublishTest extends EventsTestSupport {
   void theSameEventArrivingTwiceIsAReplayAndWritesNothing() {
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "first attempt", null, null, CI);
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "first attempt", null, null, CI, SENDER);
 
-    Published again = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "first attempt", null, null, CI);
+    Published again = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "first attempt", null, null, CI, SENDER);
 
     assertEquals(PublishOutcome.REPLAYED, again.outcome());
     assertEquals(1, eventService.list().size(), "a replay must not land a second row");
@@ -67,9 +71,9 @@ class EventPublishTest extends EventsTestSupport {
     // written, so the stored account stays the one that was committed.
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "as first sent", null, null, CI);
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "as first sent", null, null, CI, SENDER);
 
-    Published again = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "reworded", null, null, CI);
+    Published again = eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "reworded", null, null, CI, SENDER);
 
     assertEquals(PublishOutcome.REPLAYED, again.outcome());
     inFreshTx(() -> assertEquals("as first sent", eventService.get(id).description));
@@ -83,9 +87,9 @@ class EventPublishTest extends EventsTestSupport {
     // represent.
     String id = aUuid();
     Instant nanos = Instant.parse("2026-07-31T12:46:03Z").plusNanos(123_456_789L);
-    eventService.publish(id, "BuildSuccessful", nanos, PAYLOAD, null, null, null, CI);
+    eventService.publish(id, "BuildSuccessful", nanos, PAYLOAD, null, null, null, CI, SENDER);
 
-    Published again = eventService.publish(id, "BuildSuccessful", nanos, PAYLOAD, null, null, null, CI);
+    Published again = eventService.publish(id, "BuildSuccessful", nanos, PAYLOAD, null, null, null, CI, SENDER);
 
     assertEquals(PublishOutcome.REPLAYED, again.outcome());
     inFreshTx(
@@ -97,24 +101,24 @@ class EventPublishTest extends EventsTestSupport {
   void aReusedUuidIsUnretryableRatherThanAConflictToPollOn() {
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI);
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER);
 
     for (Runnable differing :
         List.<Runnable>of(
-            () -> eventService.publish(id, "SomethingElse", when, PAYLOAD, null, null, null, CI),
+            () -> eventService.publish(id, "SomethingElse", when, PAYLOAD, null, null, null, CI, SENDER),
             () ->
                 eventService.publish(
-                    id, "BuildSuccessful", when.plusSeconds(1), PAYLOAD, null, null, null, CI),
+                    id, "BuildSuccessful", when.plusSeconds(1), PAYLOAD, null, null, null, CI, SENDER),
             () ->
                 eventService.publish(
-                    id, "BuildSuccessful", when, "{\"branch\":\"other\"}", null, null, null, CI),
-            () -> eventService.publish(id, "BuildSuccessful", when, null, null, null, null, CI),
+                    id, "BuildSuccessful", when, "{\"branch\":\"other\"}", null, null, null, CI, SENDER),
+            () -> eventService.publish(id, "BuildSuccessful", when, null, null, null, null, CI, SENDER),
             // ... and the fourth field: two PUTs of one id claiming different causes are two
             // different claims about history, in BOTH directions.
-            () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, aUuid(), null, CI),
+            () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, aUuid(), null, CI, SENDER),
             // ... and the fifth: one id claiming two tiers is the same disagreement about history,
             // wearing the environment field.
-            () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI),
+            () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI, SENDER),
             // ... and the sixth: one id dispatched by two services is two claims about who said it.
             () ->
                 eventService.publish(
@@ -125,7 +129,7 @@ class EventPublishTest extends EventsTestSupport {
                     null,
                     null,
                     null,
-                    "eu.wohlben.qits:qits-projects-service"))) {
+                    "eu.wohlben.qits:qits-projects-service", SENDER))) {
       assertThrows(BadRequestException.class, differing::run);
     }
   }
@@ -135,11 +139,11 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish("not-a-uuid", "BuildSuccessful", when, PAYLOAD, null, null, null, CI));
+        () -> eventService.publish("not-a-uuid", "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER));
     // UUID.fromString alone accepts this; the round-trip check is what does not.
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish("1-1-1-1-1", "BuildSuccessful", when, PAYLOAD, null, null, null, CI));
+        () -> eventService.publish("1-1-1-1-1", "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER));
     assertEquals(List.of(), eventService.list());
   }
 
@@ -149,21 +153,21 @@ class EventPublishTest extends EventsTestSupport {
     // invented could never replay equal to itself.
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish(aUuid(), "BuildSuccessful", null, PAYLOAD, null, null, null, CI));
+        () -> eventService.publish(aUuid(), "BuildSuccessful", null, PAYLOAD, null, null, null, CI, SENDER));
   }
 
   @Test
   void aPublishedEventNeedsNoPayloadEither() {
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    Published published = eventService.publish(id, "SomethingHappened", when, null, null, null, null, CI);
+    Published published = eventService.publish(id, "SomethingHappened", when, null, null, null, null, CI, SENDER);
     assertEquals(PublishOutcome.CREATED, published.outcome());
     assertNull(published.event().payload);
 
     // ... and null must compare equal to null on the replay, not fall into the mismatch branch.
     assertEquals(
         PublishOutcome.REPLAYED,
-        eventService.publish(id, "SomethingHappened", when, null, null, null, null, CI).outcome());
+        eventService.publish(id, "SomethingHappened", when, null, null, null, null, CI, SENDER).outcome());
   }
 
   @Test
@@ -178,7 +182,7 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
 
     Published published =
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, neverSeen, null, CI);
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, neverSeen, null, CI, SENDER);
 
     assertEquals(PublishOutcome.CREATED, published.outcome());
     assertEquals(neverSeen, published.event().parentId);
@@ -191,25 +195,25 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
 
     Published published =
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI);
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI, SENDER);
 
     assertEquals(PublishOutcome.CREATED, published.outcome());
     assertEquals("dev", published.event().environment);
     assertEquals(
         PublishOutcome.REPLAYED,
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI).outcome());
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI, SENDER).outcome());
   }
 
   @Test
   void aBlankEnvironmentNormalisesToNullSoAReplayOfNoTierComparesEqual() {
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "  ", CI);
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "  ", CI, SENDER);
 
     inFreshTx(() -> assertNull(eventService.get(id).environment));
     assertEquals(
         PublishOutcome.REPLAYED,
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI).outcome());
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER).outcome());
   }
 
   @Test
@@ -218,21 +222,21 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
 
     Published published =
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI);
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI, SENDER);
 
     assertEquals(PublishOutcome.CREATED, published.outcome());
     assertEquals(CI, published.event().publisher);
     inFreshTx(() -> assertEquals(CI, eventService.get(id).publisher));
     assertEquals(
         PublishOutcome.REPLAYED,
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI).outcome());
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, "dev", CI, SENDER).outcome());
   }
 
   @Test
   void aDifferentPublisherIsAReusedId() {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
     String stamped = aUuid();
-    eventService.publish(stamped, "BuildSuccessful", when, PAYLOAD, null, null, null, CI);
+    eventService.publish(stamped, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER);
     assertThrows(
         BadRequestException.class,
         () ->
@@ -244,7 +248,7 @@ class EventPublishTest extends EventsTestSupport {
                 null,
                 null,
                 null,
-                "eu.wohlben.qits:qits-projects-service"));
+                "eu.wohlben.qits:qits-projects-service", SENDER));
   }
 
   @Test
@@ -256,7 +260,7 @@ class EventPublishTest extends EventsTestSupport {
       BadRequestException refused =
           assertThrows(
               BadRequestException.class,
-              () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, missing));
+              () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, missing, SENDER));
       assertEquals("publisher is required", refused.getMessage());
     }
     assertEquals(List.of(), eventService.list());
@@ -281,7 +285,7 @@ class EventPublishTest extends EventsTestSupport {
     inFreshTx(() -> assertNull(eventService.get(id).publisher));
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI));
+        () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER));
   }
 
   @Test
@@ -291,10 +295,10 @@ class EventPublishTest extends EventsTestSupport {
         BadRequestException.class,
         () ->
             eventService.publish(
-                aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, null, "p".repeat(256)));
+                aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, null, "p".repeat(256), SENDER));
     assertEquals(List.of(), eventService.list());
     // ... while exactly the column's width is fine.
-    eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, null, "p".repeat(255));
+    eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, null, "p".repeat(255), SENDER);
   }
 
   @Test
@@ -306,7 +310,7 @@ class EventPublishTest extends EventsTestSupport {
     for (String bad : List.of("Dev", "dev/2", "-dev", "dev-", "d".repeat(64))) {
       assertThrows(
           BadRequestException.class,
-          () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, bad, CI));
+          () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, null, bad, CI, SENDER));
     }
     assertEquals(List.of(), eventService.list());
   }
@@ -316,11 +320,11 @@ class EventPublishTest extends EventsTestSupport {
     String parent = aUuid();
     String id = aUuid();
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
-    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, parent, null, CI);
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, parent, null, CI, SENDER);
 
     assertEquals(
         PublishOutcome.REPLAYED,
-        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, parent, null, CI).outcome());
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, parent, null, CI, SENDER).outcome());
   }
 
   @Test
@@ -330,10 +334,10 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, "not-a-uuid", null, CI));
+        () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, "not-a-uuid", null, CI, SENDER));
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, "1-1-1-1-1", null, CI));
+        () -> eventService.publish(aUuid(), "BuildSuccessful", when, PAYLOAD, null, "1-1-1-1-1", null, CI, SENDER));
     assertEquals(List.of(), eventService.list());
   }
 
@@ -346,7 +350,7 @@ class EventPublishTest extends EventsTestSupport {
     Instant when = Instant.parse("2026-07-31T12:46:03Z");
     assertThrows(
         BadRequestException.class,
-        () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, id, null, CI));
+        () -> eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, id, null, CI, SENDER));
     assertEquals(List.of(), eventService.list());
   }
 
@@ -355,14 +359,14 @@ class EventPublishTest extends EventsTestSupport {
     String parent = aUuid();
     String other = aUuid();
     eventService.publish(
-        aUuid(), "Middle", Instant.parse("2026-06-01T00:00:00Z"), null, null, parent, null, CI);
+        aUuid(), "Middle", Instant.parse("2026-06-01T00:00:00Z"), null, null, parent, null, CI, SENDER);
     eventService.publish(
-        aUuid(), "Oldest", Instant.parse("2026-01-01T00:00:00Z"), null, null, parent, null, CI);
+        aUuid(), "Oldest", Instant.parse("2026-01-01T00:00:00Z"), null, null, parent, null, CI, SENDER);
     eventService.publish(
-        aUuid(), "Newest", Instant.parse("2026-12-01T00:00:00Z"), null, null, parent, null, CI);
+        aUuid(), "Newest", Instant.parse("2026-12-01T00:00:00Z"), null, null, parent, null, CI, SENDER);
     eventService.publish(
-        aUuid(), "SomebodyElses", Instant.parse("2026-12-02T00:00:00Z"), null, null, other, null, CI);
-    eventService.publish(aUuid(), "ARoot", Instant.parse("2026-12-03T00:00:00Z"), null, null, null, null, CI);
+        aUuid(), "SomebodyElses", Instant.parse("2026-12-02T00:00:00Z"), null, null, other, null, CI, SENDER);
+    eventService.publish(aUuid(), "ARoot", Instant.parse("2026-12-03T00:00:00Z"), null, null, null, null, CI, SENDER);
 
     assertEquals(
         List.of("Newest", "Middle", "Oldest"),
@@ -370,5 +374,99 @@ class EventPublishTest extends EventsTestSupport {
     // An id nothing names is an empty list, never an absence: this log cannot tell "wrong" from
     // "not here yet", and "nothing was caused by it as far as I know" is true either way.
     assertEquals(List.of(), eventService.listChildrenOf(aUuid()));
+  }
+
+  // --- sender, the authenticated source (qits-3552) -------------------------------------------
+
+  @Test
+  void theSenderIsStoredAsHandedInWhateverThePublisherClaims() {
+    String id = aUuid();
+    Instant when = Instant.parse("2026-07-31T12:46:03Z");
+
+    Published published =
+        eventService.publish(
+            id, "BuildSuccessful", when, PAYLOAD, null, null, null, "anything at all", SENDER);
+
+    assertEquals(PublishOutcome.CREATED, published.outcome());
+    assertEquals(SENDER, published.event().sender);
+    inFreshTx(
+        () -> {
+          assertEquals(SENDER, eventService.get(id).sender);
+          assertEquals("anything at all", eventService.get(id).publisher);
+        });
+  }
+
+  @Test
+  void aReplayByAnotherSenderIsForbiddenAndWritesNothing() {
+    String id = aUuid();
+    Instant when = Instant.parse("2026-07-31T12:46:03Z");
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, "first", null, null, CI, SENDER);
+
+    // The same bytes from another caller — and different bytes too: the sender is checked BEFORE
+    // the fields, so the answer is 403 either way and says nothing about what is stored.
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            eventService.publish(
+                id, "BuildSuccessful", when, PAYLOAD, "first", null, null, CI, "dev-qits-projects"));
+    ForbiddenException differing =
+        assertThrows(
+            ForbiddenException.class,
+            () ->
+                eventService.publish(
+                    id, "SomethingElse", when, null, null, null, null, CI, "dev-qits-projects"));
+    assertEquals(403, differing.statusCode());
+
+    inFreshTx(
+        () -> {
+          Event stored = eventService.get(id);
+          assertEquals(SENDER, stored.sender);
+          assertEquals("BuildSuccessful", stored.name);
+          assertEquals(PAYLOAD, stored.payload);
+          assertEquals("first", stored.description);
+        });
+    assertEquals(1, eventService.list().size());
+  }
+
+  @Test
+  void aReplayByTheSameSenderIsStillAReplay() {
+    String id = aUuid();
+    Instant when = Instant.parse("2026-07-31T12:46:03Z");
+    eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER);
+
+    assertEquals(
+        PublishOutcome.REPLAYED,
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER)
+            .outcome());
+    // ... and the field comparison still applies to the same sender.
+    assertThrows(
+        BadRequestException.class,
+        () -> eventService.publish(id, "SomethingElse", when, PAYLOAD, null, null, null, CI, SENDER));
+  }
+
+  @Test
+  void aRowStoredBeforeSendersIsComparedOnItsFieldsAndNotBackfilled() {
+    String id = aUuid();
+    Instant when = Instant.parse("2026-07-31T12:46:03Z");
+    inFreshTx(
+        () -> {
+          Event legacy = new Event();
+          legacy.id = id;
+          legacy.name = "BuildSuccessful";
+          legacy.occurredAt = when;
+          legacy.payload = PAYLOAD;
+          legacy.publisher = CI;
+          eventRepository.persist(legacy);
+        });
+
+    assertEquals(
+        PublishOutcome.REPLAYED,
+        eventService.publish(id, "BuildSuccessful", when, PAYLOAD, null, null, null, CI, SENDER)
+            .outcome());
+    inFreshTx(() -> assertNull(eventService.get(id).sender));
+    // ... and the field comparison is exactly what it was.
+    assertThrows(
+        BadRequestException.class,
+        () -> eventService.publish(id, "SomethingElse", when, PAYLOAD, null, null, null, CI, SENDER));
   }
 }

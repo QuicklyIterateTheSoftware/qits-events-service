@@ -11,6 +11,7 @@
     "updatedAt": "2026-01-01T00:00:00Z",
     "publisher": "eu.wohlben.qits:qits-ci-service",
     "originTraceId": null,
-    "onBehalfOf": null
+    "onBehalfOf": null,
+    "sender": "qits-ci"
   }
 }

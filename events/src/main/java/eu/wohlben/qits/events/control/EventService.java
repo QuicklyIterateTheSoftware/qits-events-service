@@ -4,6 +4,7 @@ import eu.wohlben.qits.db.DbRetry;
 import eu.wohlben.qits.events.dto.EventCreated;
 import eu.wohlben.qits.events.entity.Event;
 import eu.wohlben.qits.events.error.BadRequestException;
+import eu.wohlben.qits.events.error.ForbiddenException;
 import eu.wohlben.qits.events.error.NotFoundException;
 import eu.wohlben.qits.events.persistence.EventRepository;
 import eu.wohlben.qits.id.Ids;
@@ -121,6 +122,10 @@ public class EventService {
    * disagree about what an event <em>is</em>: a field the bus accepts and the manual path silently
    * dropped would be a second definition of the envelope hiding behind one entity.
    *
+   * <p>{@code sender} is the authenticated caller's subject, which the boundary reads off the
+   * request's identity — never off the body — and this method stores as it stands (qits-3552). This
+   * module carries no security types; it is handed the name and nothing else.
+   *
    * <p>The insert runs inside {@link DbRetry#inNewTx}, so a connection lost mid-statement costs a
    * pause rather than a 500. Validation and the id run <em>outside</em> it: a 400 should not open a
    * transaction, and the retried body has to be database work and nothing else.
@@ -132,7 +137,8 @@ public class EventService {
       String description,
       String parentId,
       String environment,
-      String publisher) {
+      String publisher,
+      String sender) {
     Validations.requireText(name, "name");
     String id = Ids.newId().toString();
     Instant when = atStoredPrecision(occurredAt == null ? Instant.now() : occurredAt);
@@ -141,18 +147,25 @@ public class EventService {
     String source = publisherOf(publisher);
     return DbRetry.inNewTx(
         "record an event",
-        () -> store(id, name, when, payload, description, cause, tier, source, null, null));
+        () ->
+            store(id, name, when, payload, description, cause, tier, source, null, null, sender));
   }
 
   /**
    * Record an event under the <b>publisher's</b> id — the bus's write path, and the reason a retry
    * is safe.
    *
-   * <p>Three outcomes, and there is no fourth:
+   * <p>Four outcomes, and there is no fifth:
    *
    * <ul>
-   *   <li>the id is unknown → the row is created and announced ({@link PublishOutcome#CREATED},
-   *       201);
+   *   <li>the id is unknown → the row is created, stamped with the caller's {@code sender}, and
+   *       announced ({@link PublishOutcome#CREATED}, 201);
+   *   <li>the id is known, the stored row has a {@code sender}, and it is not the caller's → {@link
+   *       ForbiddenException}, 403, and nothing is written. Checked <em>before</em> the field
+   *       comparison, so a cross-sender replay with different fields is a 403, not a 400: one
+   *       service may neither replay another's event nor learn from the answer whether its fields
+   *       match. A stored row with a null sender (written before qits-3552) skips this check, is
+   *       not backfilled, and is compared as before;
    *   <li>the id is known and {@code name}, {@code occurredAt}, {@code payload}, {@code parentId},
    *       {@code environment}, {@code publisher}, {@code originTraceId} and {@code onBehalfOf} are
    *       all exactly equal → this is the same event
@@ -178,6 +191,13 @@ public class EventService {
    * own two attempts cannot disagree. The publisher is also required ({@link #publisherOf}), so a
    * PUT naming the id of a row stored without one, before 2026-10-31, can never replay equal to it.
    *
+   * <p><b>{@code publisher} is a claim; {@code sender} is the authenticated source</b> (qits-3552).
+   * The publisher is the publisher's self-description — a maven coordinate or an OTEL service name —
+   * stored as sent, and any caller holding the publish role could write any string there. The
+   * sender is the caller's subject as this service authenticated it ({@code dev-qits-ci}), passed in
+   * by the boundary and never taken from the body. The two are different vocabularies and are never
+   * compared with each other.
+   *
    * <p>The stored description is left as it was — a replay writes nothing at all, which is what
    * makes 200 free of a transaction.
    *
@@ -198,13 +218,24 @@ public class EventService {
       String description,
       String parentId,
       String environment,
-      String publisher) {
+      String publisher,
+      String sender) {
     return publish(
-        id, name, occurredAt, payload, description, parentId, environment, publisher, null, null);
+        id,
+        name,
+        occurredAt,
+        payload,
+        description,
+        parentId,
+        environment,
+        publisher,
+        null,
+        null,
+        sender);
   }
 
   /**
-   * {@link #publish(String, String, Instant, String, String, String, String, String)} with the
+   * {@link #publish(String, String, Instant, String, String, String, String, String, String)} with the
    * <b>call chain</b> the event was published in (qits-2694): {@code originTraceId}, the W3C trace
    * id of the chain's first call, and {@code onBehalfOf}, the bearer subject the chain acts for.
    *
@@ -226,7 +257,8 @@ public class EventService {
       String environment,
       String publisher,
       String originTraceId,
-      String onBehalfOf) {
+      String onBehalfOf,
+      String sender) {
     Validations.requireUuid(id, "id");
     Validations.requireText(name, "name");
     // Unlike create, publish will not default it: an event whose time this server invented could
@@ -241,7 +273,9 @@ public class EventService {
     String actor = onBehalfOfOf(onBehalfOf);
     return DbRetry.inNewTx(
         "publish an event",
-        () -> decide(id, name, when, payload, description, cause, tier, source, origin, actor));
+        () ->
+            decide(
+                id, name, when, payload, description, cause, tier, source, origin, actor, sender));
   }
 
   /** One attempt at {@link #publish}: the whole of it, and nothing that is not database work. */
@@ -255,7 +289,8 @@ public class EventService {
       String environment,
       String publisher,
       String originTraceId,
-      String onBehalfOf) {
+      String onBehalfOf,
+      String sender) {
     Event existing = eventRepository.findById(id);
     if (existing == null) {
       return new Published(
@@ -269,8 +304,17 @@ public class EventService {
               environment,
               publisher,
               originTraceId,
-              onBehalfOf),
+              onBehalfOf,
+              sender),
           PublishOutcome.CREATED);
+    }
+
+    // The sender first, the fields after: a caller replaying an id another sender wrote is refused
+    // whatever it sent, so the answer tells it nothing about the stored fields. A row stored before
+    // qits-3552 has no sender and is compared on its fields alone, as it always was.
+    if (existing.sender != null && !existing.sender.equals(sender)) {
+      throw new ForbiddenException(
+          "Event " + id + " was sent by another caller — it may not be replayed by this one");
     }
 
     if (!name.equals(existing.name)
@@ -317,7 +361,8 @@ public class EventService {
       String environment,
       String publisher,
       String originTraceId,
-      String onBehalfOf) {
+      String onBehalfOf,
+      String sender) {
     Event event = new Event();
     event.id = id;
     event.name = name;
@@ -329,6 +374,7 @@ public class EventService {
     event.publisher = publisher;
     event.originTraceId = originTraceId;
     event.onBehalfOf = onBehalfOf;
+    event.sender = sender;
     eventRepository.persist(event);
     eventRepository.flush();
     announce(event);
@@ -347,7 +393,8 @@ public class EventService {
             event.environment,
             event.publisher,
             event.originTraceId,
-            event.onBehalfOf));
+            event.onBehalfOf,
+            event.sender));
   }
 
   /**
@@ -419,6 +466,10 @@ public class EventService {
    * never a lookup: a publisher is a service of another context, it can be retired after its events
    * truthfully happened, and a 400 here is unretryable. Nothing is defaulted: only the publisher
    * knows who it is.
+   *
+   * <p>It is a <b>claim</b>, not an authentication (qits-3552): it is stored as sent, and nothing
+   * here checks it against who called. The authenticated source is the event's {@code sender}, the
+   * caller's subject the boundary hands in — a different vocabulary, never compared with this one.
    */
   private static String publisherOf(String publisher) {
     Validations.requirePublisher(publisher, "publisher");

@@ -26,6 +26,11 @@ import java.time.Instant;
  * <p>{@code originTraceId} (the W3C trace id of the chain's first call) and {@code onBehalfOf} (the
  * bearer subject the chain acts for) are appended after it by the same rule (qits-2694): null for an
  * event recorded by hand or published outside any chain, always emitted.
+ *
+ * <p>{@code sender} (qits-3552) is appended last by the same rule: the authenticated subject of the
+ * caller that wrote the event, stamped by this service and never taken from a body — where {@code
+ * publisher} is only the publisher's claim about itself. Null for an event stored before the field,
+ * always emitted.
  */
 public record EventDto(
     String id,
@@ -39,4 +44,5 @@ public record EventDto(
     Instant updatedAt,
     String publisher,
     String originTraceId,
-    String onBehalfOf) {}
+    String onBehalfOf,
+    String sender) {}

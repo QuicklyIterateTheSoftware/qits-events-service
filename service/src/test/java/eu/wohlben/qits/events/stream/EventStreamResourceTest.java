@@ -213,7 +213,8 @@ class EventStreamResourceTest {
               "environment",
               "publisher",
               "originTraceId",
-              "onBehalfOf"),
+              "onBehalfOf",
+              "sender"),
           fields);
       assertEquals(id, envelope.get("id").asText());
       assertEquals("2026-07-31T12:46:03Z", envelope.get("occurredAt").asText());
@@ -221,6 +222,8 @@ class EventStreamResourceTest {
       assertTrue(envelope.get("parentId").isNull());
       assertTrue(envelope.get("environment").isNull());
       assertEquals(PUBLISHER, envelope.get("publisher").asText());
+      // qits-3552: the authenticated caller, stamped by this service — not the publisher's claim.
+      assertEquals("qits-ci", envelope.get("sender").asText());
     }
   }
 

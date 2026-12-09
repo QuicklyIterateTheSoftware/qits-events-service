@@ -5,6 +5,7 @@ import eu.wohlben.qits.events.control.EventService;
 import eu.wohlben.qits.events.dto.EventDto;
 import eu.wohlben.qits.events.entity.Event;
 import eu.wohlben.qits.events.mapper.EventMapper;
+import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.inject.Inject;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -49,6 +50,14 @@ public class EventController {
   @Inject EventService eventService;
 
   @Inject EventMapper eventMapper;
+
+  /**
+   * Who is calling — the source of every event's {@code sender} (qits-3552). Read here, at the
+   * boundary, and handed to {@code EventService} as a plain String, so the control layer carries no
+   * security type. The principal name is the token's {@code sub} for a bearer ({@code
+   * quarkus.oidc.token.principal-claim=sub}) and the forwarded user for an in-network caller.
+   */
+  @Inject SecurityIdentity identity;
 
   /**
    * A page of the log, and where the next one resumes.
@@ -189,6 +198,10 @@ public class EventController {
    * envelope behind one entity. {@code environment} and {@code publisher} follow for the same
    * reason, under the same guards as {@code PUT} — so {@code publisher} is <b>required</b> here as
    * well, and a missing or blank one is a 400 naming it.
+   *
+   * <p>There is no {@code sender} field, on purpose (qits-3552): the stored {@code sender} is the
+   * caller's authenticated subject, and a {@code sender} key in the body is an unknown property,
+   * ignored like any other and never stored.
    */
   public record CreateEventRequest(
       @NotBlank String name,
@@ -213,7 +226,8 @@ public class EventController {
             request.description(),
             request.parentId(),
             request.environment(),
-            request.publisher());
+            request.publisher(),
+            sender());
     return new CreateEventRequest.Response(eventMapper.toDto(event));
   }
 
@@ -237,8 +251,12 @@ public class EventController {
    * value of every event published before the field existed — and it is inside the replay
    * comparison, because one id claiming two tiers is two claims about history.
    *
-   * <p>{@code publisher} is the service that dispatched the event, conventionally its maven
-   * coordinate ({@code eu.wohlben.qits:qits-ci-service}). Unlike the parent and the environment it
+   * <p>{@code publisher} is the service that dispatched the event <em>as it describes itself</em>,
+   * conventionally its maven coordinate ({@code eu.wohlben.qits:qits-ci-service}) or its OTEL
+   * service name. It is a <b>claim</b>: stored as sent and never checked against the caller. The
+   * authenticated source is {@code sender} on the stored event — the caller's token subject, which
+   * this service stamps itself (qits-3552) and which this record deliberately has no field for: a
+   * {@code sender} key in the body is an unknown property, ignored and never stored. Unlike the parent and the environment it
    * is <b>required</b>: a missing, null or blank publisher is a 400 naming {@code publisher}. Absence
    * was legal only while publishers built before the field (qits-1770) were still running; none is
    * left since 2026-10-31. Events stored before then keep {@code publisher: null} on every read —
@@ -270,11 +288,17 @@ public class EventController {
    * Idempotent publish under the caller's UUID.
    *
    * <ul>
-   *   <li><b>201</b> — the id was unknown; the row was created and pushed to matching subscribers
-   *   <li><b>200</b> — the id was known and {@code name}/{@code occurredAt}/{@code payload}/{@code
+   *   <li><b>201</b> — the id was unknown; the row was created, stamped with the caller's subject as
+   *       {@code sender}, and pushed to matching subscribers
+   *   <li><b>200</b> — the id was known, sent by this same caller, and {@code name}/{@code occurredAt}/{@code payload}/{@code
    *       parentId}/{@code environment}/{@code publisher}/{@code originTraceId}/{@code onBehalfOf}
    *       match exactly: the same event arriving twice. Nothing
    *       written, nothing pushed
+   *   <li><b>403</b> — the id was known and the stored event's {@code sender} — the authenticated
+   *       subject that first wrote it (qits-3552) — is not the caller. Nothing written, and the
+   *       sender is checked before the fields, so this answers whatever the body says. An event
+   *       stored before {@code sender} existed (null) skips this check and is compared on its
+   *       fields as before
    *   <li><b>400</b> — the id was known and something differs (a reused UUID, which no retry fixes),
    *       or the id is not a UUID at all, or {@code parentId} is not a UUID, or {@code parentId} is
    *       the event's own id, or {@code publisher} is missing, null, blank or longer than 255
@@ -306,13 +330,19 @@ public class EventController {
             request.environment(),
             request.publisher(),
             request.originTraceId(),
-            request.onBehalfOf());
+            request.onBehalfOf(),
+            sender());
     var body = new PublishEventRequest.Response(eventMapper.toDto(published.event()));
     return RestResponse.status(
         published.outcome() == EventService.PublishOutcome.CREATED
             ? Response.Status.CREATED
             : Response.Status.OK,
         body);
+  }
+
+  /** The caller's subject, as the stored {@code sender}. */
+  private String sender() {
+    return identity.getPrincipal().getName();
   }
 
   public record DeleteEventRequest() {
