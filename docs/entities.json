@@ -38,7 +38,7 @@
           "type" : "eu.wohlben.qits.events.control.EventCursor",
           "kind" : "assembler",
           "via" : null,
-          "site" : "EventService.list(EventQuery)"
+          "site" : "EventService.list(EventQuery, Instant)"
         },
         {
           "type" : "eu.wohlben.qits.events.dto.EventDto",
