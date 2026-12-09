@@ -28,7 +28,8 @@ import org.jboss.logging.Logger;
  * frames of 4 KiB, and that grows with the bus for as long as the connection lives. Each frame's
  * size (its length in chars, which is close enough to its UTF-8 bytes for a bound) is counted
  * when it is handed over and uncounted when the write completes or fails. A frame that would take
- * the count past {@link #maxPending} is not written. The connection is closed instead, once, with
+ * the count past {@link #maxPending} is not written, unless nothing else is queued: a single frame
+ * larger than the bound goes out to an idle reader (qits-3599). The connection is closed instead, once, with
  * {@link #OVERFLOW} ({@code 1013 Try Again Later}), and {@link #isOpen()} answers false from then
  * on, so the fan-out forgets it on the next push. Nothing is dropped silently: the subscriber
  * sees the close, redials and catches up from its cursor on {@code /events/api/events}. That is
@@ -80,7 +81,12 @@ final class WebSocketSink implements EventStreamSink {
       return;
     }
     long size = frame.length();
-    if (pending.addAndGet(size) > maxPending) {
+    long owed = pending.addAndGet(size);
+    // The bound is on the BACKLOG, not on one frame: a frame larger than the bound is still
+    // written when nothing else is queued (qits-3599). The log holds 1.8 MiB commit messages, and
+    // a 1 MiB bound per frame would close every subscriber of such an event at once and send them
+    // all into catch-up together. Only a frame queued behind others can overflow.
+    if (owed > maxPending && owed != size) {
       pending.addAndGet(-size);
       overflow();
       return;

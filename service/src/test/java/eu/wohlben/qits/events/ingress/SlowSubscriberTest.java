@@ -1,6 +1,7 @@
 package eu.wohlben.qits.events.ingress;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.events.control.EventService;
@@ -109,6 +110,50 @@ class SlowSubscriberTest {
           (short) 1013,
           closedWith.get(WAIT_SECONDS, TimeUnit.SECONDS),
           "the paused subscriber was not told to come back later");
+    } finally {
+      client.close();
+    }
+  }
+
+  @Test
+  void aHealthySubscriberGetsOneFrameLargerThanTheBoundAndStaysOpen() throws Exception {
+    // A 1.8 MiB commit message, the largest the log holds, against a 256 KiB backlog bound: with
+    // nothing else queued it is written, not counted as an overflow.
+    int huge = 1_800 * 1024;
+    String bearer = "Bearer " + idp.token().audience("qits-platform").groups("qits:system").mint();
+    String name = "LargeFrame" + System.nanoTime();
+    WebSocketClient client =
+        vertx.createWebSocketClient(
+            new WebSocketClientOptions()
+                .setSsl(true)
+                .setTrustAll(true)
+                .setVerifyHost(false)
+                .setMaxFrameSize(huge * 2)
+                .setMaxMessageSize(huge * 2));
+    try {
+      WebSocket healthy = open(client, bearer);
+      CompletableFuture<Integer> receivedChars = new CompletableFuture<>();
+      CompletableFuture<Short> closedWith = new CompletableFuture<>();
+      healthy.textMessageHandler(frame -> receivedChars.complete(frame.length()));
+      healthy.closeHandler(ignored -> closedWith.complete(healthy.closeStatusCode()));
+      subscribe(healthy, name);
+      awaitSubscribers(name, 1);
+
+      events.create(
+          name,
+          null,
+          "{\"pad\":\"" + "x".repeat(huge) + "\"}",
+          null,
+          null,
+          null,
+          "qits-probe",
+          "qits-probe");
+
+      assertTrue(
+          receivedChars.get(WAIT_SECONDS, TimeUnit.SECONDS) > huge,
+          "the large frame did not arrive whole");
+      assertFalse(closedWith.isDone(), "the subscriber was closed for one large frame");
+      assertEquals(1, subscriptions.subscriberCountFor(name), "the subscriber left the fan-out");
     } finally {
       client.close();
     }
