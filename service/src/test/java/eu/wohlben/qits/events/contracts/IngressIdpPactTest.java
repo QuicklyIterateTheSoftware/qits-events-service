@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
  * qits-ingress-core's own {@link IdpCalls} and {@link IdpKeys} against the pact mock server, so the
  * pact holds what the library really sends. Copied from qits-mirror-service, plus the key lookup
  * and the session rows this service's session paths add. It shares {@link IdpTokenMintPactTest}'s
- * profile, and so its application and its mock server port.
+ * profile, and so its application and its {@link PactMockRelay}.
  */
 @QuarkusTest
 @TestProfile(IdpTokenMintPactTest.MockIdp.class)
@@ -114,8 +114,9 @@ class IngressIdpPactTest {
     PactVerificationResult result =
         ConsumerPactRunnerKt.runConsumerTest(
             IdpConsumerPactTest.PACT.pact(rows),
-            MockProviderConfig.Companion.httpConfig("127.0.0.1", port(), PactSpecVersion.V4),
+            MockProviderConfig.Companion.httpConfig("127.0.0.1", 0, PactSpecVersion.V4),
             (mockServer, context) -> {
+              PactMockRelay.target(IdpTokenMintPactTest.RELAY, mockServer.getPort());
               body.run();
               return null;
             });
@@ -124,10 +125,6 @@ class IngressIdpPactTest {
 
   private static <T> T await(io.vertx.core.Future<T> future) throws Exception {
     return future.toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
-  }
-
-  private static int port() {
-    return IdpTokenMintPactTest.port();
   }
 
   private static Map<String, String> params(GoldenInteraction row) {

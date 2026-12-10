@@ -13,9 +13,6 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -28,19 +25,14 @@ import org.junit.jupiter.api.Test;
  * qits} named client application.properties ships, switched on and pointed at a pact mock server
  * that answers what {@link IdpConsumerPactTest#MINT} promises. The row is proven here, rather than
  * in {@link IdpConsumerPactTest}, because the client only exists inside a running application, and
- * on a port this profile picks before the application starts, since the client reads its idp from
- * config.
+ * the client reads its idp from config at boot: this profile points it at a {@link PactMockRelay}
+ * held from before the application starts, and the mock server binds a port of its own that the
+ * relay forwards to (qits-3703).
  *
  * <p>No class of this repository's own reads the client: its reader is qits-telemetry-core's
  * header supplier, which only runs when the OpenTelemetry SDK builds its exporters, and the SDK is
  * off under {@code %test}. So the test asks the named client directly, the way qits-docs-service
  * and qits-system-service proved the same client.
- *
- * <p><b>The port is a system property, not a static field.</b> Quarkus loads the test profile in
- * its own classloader, so a static field initialised there and the one this test instance reads are
- * two fields with two free ports: the client dialled one while the mock listened on the other. The
- * first to ask picks the port and parks it in {@link #PORT_PROPERTY}; both classloaders read it
- * back.
  */
 @QuarkusTest
 @TestProfile(IdpTokenMintPactTest.MockIdp.class)
@@ -50,8 +42,8 @@ class IdpTokenMintPactTest {
     System.setProperty("pact_do_not_track", "true");
   }
 
-  /** Where the mock server's port is parked, shared by both classloaders. */
-  static final String PORT_PROPERTY = "qits.events.contract.idp-mock-port";
+  /** The {@link PactMockRelay} the application calls the mock idp through. */
+  static final String RELAY = "qits.events.contract.idp-mock";
 
   /**
    * The {@code qits} client on, as the state's own caller, against the mock server, and
@@ -96,8 +88,9 @@ class IdpTokenMintPactTest {
     PactVerificationResult result =
         ConsumerPactRunnerKt.runConsumerTest(
             IdpConsumerPactTest.PACT.pact(List.of(IdpConsumerPactTest.MINT)),
-            MockProviderConfig.Companion.httpConfig("127.0.0.1", port(), PactSpecVersion.V4),
+            MockProviderConfig.Companion.httpConfig("127.0.0.1", 0, PactSpecVersion.V4),
             (mockServer, context) -> {
+              PactMockRelay.target(RELAY, mockServer.getPort());
               assertEquals(
                   minted, client.getTokens().await().atMost(Duration.ofSeconds(20)).getAccessToken());
               return null;
@@ -105,18 +98,11 @@ class IdpTokenMintPactTest {
     assertInstanceOf(PactVerificationResult.Ok.class, result, String.valueOf(result));
   }
 
-  /** The port the pact mock server listens on: chosen free once per JVM, whichever loader asks. */
-  static synchronized int port() {
-    String parked = System.getProperty(PORT_PROPERTY);
-    if (parked != null) {
-      return Integer.parseInt(parked);
-    }
-    try (ServerSocket socket = new ServerSocket(0)) {
-      int port = socket.getLocalPort();
-      System.setProperty(PORT_PROPERTY, String.valueOf(port));
-      return port;
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
+  /**
+   * The port the application calls the mock idp on: a {@link PactMockRelay} held for the JVM's
+   * life, forwarding to whichever port the running test's mock server bound (qits-3703).
+   */
+  static int port() {
+    return PactMockRelay.port(RELAY);
   }
 }
