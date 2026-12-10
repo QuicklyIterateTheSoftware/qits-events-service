@@ -53,7 +53,7 @@
              a pin when its consumer publishes a changed pact. qits-1163 (“library-made calls pacted
              per consuming service”) pins all eight as each is actually released —
              qits-ci-service, qits-githost-service and qits-deployments-service first, then
-             qits-edge-service, qits-maintenance-service,
+             qits-edge-service (retired with the edges, qits-3261), qits-maintenance-service,
              qits-orchestrator-service and qits-projects-service, then qits-workspaces-service last,
              all below. qits-1149's earlier pins for qits-ci-service and qits-projects-service (their
              own committed `pacts/<name>_qits-events-service.json`, not through the library) are
@@ -61,7 +61,6 @@
              qits-projects-service's pin below replaces its placeholder. -->
         <qits.ci-service-pacts-qits-events-service.version>2026.1209.142948</qits.ci-service-pacts-qits-events-service.version>
         <qits.deployments-service-pacts-qits-events-service.version>2026.1209.145045</qits.deployments-service-pacts-qits-events-service.version>
-        <qits.edge-service-pacts-qits-events-service.version>2026.1209.100326</qits.edge-service-pacts-qits-events-service.version>
         <qits.maintenance-service-pacts-qits-events-service.version>2026.1209.93523</qits.maintenance-service-pacts-qits-events-service.version>
         <qits.orchestrator-service-pacts-qits-events-service.version>2026.1209.101501</qits.orchestrator-service-pacts-qits-events-service.version>
         <qits.projects-service-pacts-qits-events-service.version>2026.1209.151904</qits.projects-service-pacts-qits-events-service.version>
@@ -244,12 +243,6 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-deployments-service-pacts-qits-events-service</artifactId>
                 <version>${qits.deployments-service-pacts-qits-events-service.version}</version>
-            </dependency>
-            <dependency>
-                <!-- Same as above: qits-edge-service's pact against this provider. -->
-                <groupId>${project.groupId}</groupId>
-                <artifactId>qits-edge-service-pacts-qits-events-service</artifactId>
-                <version>${qits.edge-service-pacts-qits-events-service.version}</version>
             </dependency>
             <dependency>
                 <!-- Same as above: qits-maintenance-service's pact against this provider. -->
