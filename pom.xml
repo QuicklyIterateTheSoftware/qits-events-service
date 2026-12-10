@@ -78,12 +78,12 @@
         <qits.observability-service-pacts-qits-events-service.version>2026.1209.200625</qits.observability-service-pacts-qits-events-service.version>
         <qits.githost-goservice-pacts-qits-events-service.version>2026.1209.161019</qits.githost-goservice-pacts-qits-events-service.version>
         <qits.artifacts-service-pacts-qits-events-service.version>2026.1209.183549</qits.artifacts-service-pacts-qits-events-service.version>
-        <qits.dns-service-pacts-qits-events-service.version>2026.1209.161331</qits.dns-service-pacts-qits-events-service.version>
+        <qits.dns-service-pacts-qits-events-service.version>2026.1210.30815</qits.dns-service-pacts-qits-events-service.version>
         <qits.workspaces-goservice-pacts-qits-events-service.version>2026.1209.212441</qits.workspaces-goservice-pacts-qits-events-service.version>
         <qits.projects-goservice-pacts-qits-events-service.version>2026.1209.210443</qits.projects-goservice-pacts-qits-events-service.version>
         <qits.release-service-pacts-qits-events-service.version>2026.1209.225230</qits.release-service-pacts-qits-events-service.version>
         <qits.artifacts-goservice-pacts-qits-events-service.version>2026.1209.215604</qits.artifacts-goservice-pacts-qits-events-service.version>
-        <qits.edge-service-pacts-qits-events-service.version>2026.1209.100326</qits.edge-service-pacts-qits-events-service.version>
+        <qits.edge-service-pacts-qits-events-service.version>2026.1210.25714</qits.edge-service-pacts-qits-events-service.version>
         <!-- THE PLATFORM'S OWN MAVEN REPOSITORY, and this repo's first two artifacts from it:
              qits-db-core (PatientPgDriver, which the events datasource opens every connection
              through, and DbRetry.inNewTx, which the two write paths run in) and qits-arch-rules
