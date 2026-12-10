@@ -62,8 +62,8 @@ resources: postgresql:db, idp:client
 # /main-navigation and frames it for this repository.
 api-docs: /events/q/swagger-ui
 
-# PRIVATE (qits-2739, umbrella qits-2737): served by qits-edge-private and qits-edge-overlay only,
-# reached through the WireGuard tunnel or the qits-private overlay. A service sits on exactly one
+# PRIVATE (qits-2739, umbrella qits-2737): on qits-private only, reached directly at its own address
+# through the WireGuard gateway or the qits-private overlay. A service sits on exactly one
 # network (qits-2174). This one replaces the transitional `exposure: both` (qits-2819). It stayed
 # public longest because every public service and both public edges consumed it (qits-1980); they
 # have moved first (qits-2738, qits-2740, qits-2742, qits-2743), and the public edge reads no events
@@ -75,23 +75,19 @@ api-docs: /events/q/swagger-ui
 #     qits.events.url, https://events.qits.<domain>, on qits-private through the VIP;
 #   - qits-idp and qits-observability, on both networks (qits-2819) until they move: through the
 #     VIP, as above;
-#   - qits-edge-private and qits-edge-overlay: by the wire alias
-#     http://<env>-qits-events:8080 on qits-private (qits-edge-service, PrivateVariantConfigSource).
-#     The overlay edge is the resolver, so the public name resolves for it to 100.96.0.1, which it
-#     cannot reach (as qits-2816 found for qits-certificates);
 #   - the landing app's live stream (DomainEvents, /events/api/stream) and the events pages: the
 #     browser, over the tunnel. The landing door is private already (qits-2360);
 #   - the `qits events` CLI and the checkout followers (`qits checkout-daemon`): on a workstation
 #     through the network-access companion, in a container through the VIP (qits-1991);
 #   - qits-agents-daemon, at https://events.qits.<domain>: it already needs private agents and
 #     projects, so nothing changes for it.
-# Nothing on qits-net calls it: the public edge reads no events (qits-2773), qits-artifacts,
+# Nothing on qits-net calls it: qits-artifacts,
 # qits-certificates, qits-egress and qits-mirror use no eventstream, and the runner daemons do not
 # call it. The bootstrap's seed edge dials the alias on the seed stack; that is qits-bootstrap-cli's.
 # What this service dials itself keeps working from qits-private: qits-idp by its alias (exception
-# E1, application.properties) and qits-observability by its public name. The public edge answers
-# `events` as withdrawn (421), and HostRecords rewrites events.qits.<domain> to the tunnel address;
-# never write that record by hand.
+# E1, application.properties) and qits-observability by its public name. qits-dns answers
+# events.qits.<domain> with this service's own address (`ingress: direct`); never write that record
+# by hand.
 #
 # A DEVICE WITHOUT A TUNNEL can no longer read the bus: `qits events` and the events pages need the
 # tunnel, like every private app (accepted in qits-1980).
@@ -103,18 +99,17 @@ api-docs: /events/q/swagger-ui
 # redials and catches up; nothing is lost. update_order stays start-first: the move scales the
 # service to zero first whatever the order.
 #
-# Revert: delete this line, which moves the service and its database back to the public side. The
-# edge variants keep the alias, which resolves only on qits-private, so revert them too.
+# Revert: delete this line, which moves the service and its database back to the public side.
 exposure: private
 
-# TLS OF ITS OWN (qits-3260, adoption only). The deployer hands the service the platform certificate
+# TLS OF ITS OWN (qits-3260). The deployer hands the service the platform certificate
 # as two swarm secrets, /run/secrets/qits-tls.crt and /run/secrets/qits-tls.key, names them in
-# QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE, and sets QITS_SERVED_HOSTS. (When qits-certificates
-# cannot answer, it falls back to the edge's certificate, mounted read-only at /run/qits/tls.) With
-# those set, the service serves TLS on 443 and checks every request itself, as the edge does: a
+# QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE, and sets QITS_SERVED_HOSTS. (Without a certificate it
+# sets neither, and the service starts without TLS.) With
+# those set, the service serves TLS on 443 and checks every request itself: a
 # platform credential on 443 and on 8080, health excepted, and a browser session on the API document
-# (README, "Direct ingress"). The edge still owns the name and proxies to 8080 with the caller's
-# bearer, which the gate accepts, so callers see no change. The gate dials idp by its wire alias,
+# (README, "Direct ingress"). Callers reach 443 directly (`ingress: direct`, below). The gate dials
+# idp by its wire alias,
 # like the oidc tenant (exception E1).
 # Revert: delete these two lines, or set QITS_INGRESS_TLS_ENABLED=false to keep the certificate and
 # turn the service's own TLS and checks off.
