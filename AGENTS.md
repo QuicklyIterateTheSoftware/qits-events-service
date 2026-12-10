@@ -89,11 +89,12 @@ socket's literal, and `routes:` in `.config/qits/deployments.yml`. They move tog
 
 ## Authentication
 
-Two ways in. Both end in one `SecurityIdentity`, and Jakarta `@RolesAllowed` decides for both:
+One way in: a bearer token. qits-auth-core has had no forward-auth mechanism since qits-543
+(`7ffc43c`), and the ingress gate drops `X-Qits-User` / `X-Qits-Roles` from every caller, so no
+header names a caller.
 
-- **Forward-auth headers** — `X-Qits-User` / `X-Qits-Roles`, read by qits-auth-core's
-  `ForwardAuthMechanism`. An in-network caller on
-  `qits-private` (every sibling's eventstream jar, CI) sends them itself, with no token.
+- **A service's bearer token** — every sibling's eventstream jar sends its own idp client's JWT
+  (`EventStreamBearer`, read through `OidcClients`); a service with no client sends nothing.
 - **A person's bearer token** — a person's command-line tool (`qits`, idp client `qits-cli`) calls
   this service's own host with that person's token from qits-platform-idp. The ingress gate drops
   every `X-Qits-*` header unless the caller presents a `qits:system` JWT, so headers cannot carry
@@ -105,10 +106,8 @@ Two ways in. Both end in one `SecurityIdentity`, and Jakarta `@RolesAllowed` dec
   roles are the permission system; nothing else is checked. The audience check says the token was
   minted for this platform and nothing more — a sibling service's machine token passes it too, and its roles decide from there.
 
-A request with no `Authorization` header never reaches the token check, so header traffic is
-exactly what it was. A request with a token is decided by the token: OIDC's mechanism runs first
-(priority 1001, forward-auth 1000), so a token that does not validate is 401 even beside valid
-headers.
+A request with no credential is refused 401 by the ingress gate before it reaches the service. A
+request with a token is decided by the token alone.
 
 The OIDC tenant is **on by default** and needs no deploy config: it requires nothing and holds no
 secret. It is not behind `qits.auth.machine.required`, which the deployer does not set for this
@@ -530,7 +529,7 @@ holding a socket has to do).
   nothing left this process *towards that consumer*.
 - **What only the artifact can show.** The doors exist *only* in a `prod` launch: under `@QuarkusTest`
   qits-auth-core's `%test` dev-user hands every request all four platform roles before an annotation
-  is consulted, and `ForwardAuthMechanism` is `LaunchMode.NORMAL`-guarded on top of that. Three of
+  is consulted. Three of
   them are stories here rather than footnotes — the publish door (`qits:system`), the socket's door
   on the **HTTP upgrade** (3.34's `SecurityHttpUpgradeCheck`, so an unauthorised consumer is refused
   the handshake rather than connected and ignored, which is why `FakeSubscriber.dial` has a headers
