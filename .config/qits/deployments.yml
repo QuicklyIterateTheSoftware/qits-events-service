@@ -109,9 +109,6 @@ exposure: private
 # qits-certificates-client fetches each new certificate from qits-certificates and serves it from the
 # next handshake on, so the deployer does not redeploy it for a new certificate. Back to a redeploy
 # per certificate: set `restart` and release.
-#
-# The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
-# this service's VIP. It needs these lines.
 tls: wildcard
 # DIRECT (qits-3289): callers reach this service directly, at its own address on the private
 # network, through the WireGuard gateway or from the overlay. The edges no longer serve the name.
