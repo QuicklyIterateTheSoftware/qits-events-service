@@ -115,10 +115,8 @@ It serves no web client: the platform's one UI is qits-landing-app, and the host
 | `/events/q/openapi`, `/events/q/swagger-ui` | the API document and its UI (`quarkus.http.non-application-root-path`) |
 | `/events/q/health/ready` | the readiness endpoint the deployer's health gate curls |
 
-The edge path-routes verbatim by prefix on **every** vhost — `/events/*` reaches this service from a
-sibling application's page too — so the segment is served here or the API is not reachable at all.
-There is no unprefixed form; `/events/` itself is a 404, and an old bookmark under it is redirected
-by the edge.
+Every path carries the `/events` segment; there is no unprefixed form, and `/events/` itself is a
+404.
 
 ## The bus
 
@@ -203,7 +201,7 @@ Its door is the socket's: `qits:admin` or `qits:system`, and a reader without on
 connect** rather than handed an empty stream — an empty stream is indistinguishable from an idle
 estate, and a page that got one would look calm and be blind. The address is under `/events/api`
 rather than beside the socket's literal because a JAX-RS `@Path` follows `quarkus.rest.path`, so
-this route needed no edge change.
+this route needed no routing change.
 
 **What a slow reader may cost is bounded** (qits-3599, qits-3652). The `AFTER_SUCCESS` observer only
 hands the event to one ordered fan-out thread, which serializes it once, measures its UTF-8 length
@@ -348,37 +346,34 @@ than trusts.
 ## Where it runs
 
 qits-events is **private** (`exposure: private` in `.config/qits/deployments.yml`, qits-2739). It
-sits on `qits-private` only, and only `qits-edge-private` and `qits-edge-overlay` serve
-`events.qits.<domain>`. The public edge answers it as withdrawn (421), and the name resolves to the
-tunnel address, 100.96.0.1. Its database, `qits_events`, is on the private Postgres.
+sits on `qits-private` only and serves `events.qits.<domain>` itself (`ingress: direct`,
+qits-3289): qits-dns answers the name with this service's own address on the private network. Its
+database, `qits_events`, is on the private Postgres.
 
 How each caller reaches it:
 
 | caller | address | path |
 |---|---|---|
 | services with the eventstream jar, and qits-idp / qits-observability while they are on both networks | `https://events.qits.<domain>` (the jar's `qits.events.url`) | qits-private, through the VIP |
-| qits-edge-private, qits-edge-overlay | `http://<env>-qits-events:8080` (qits-edge-service, `PrivateVariantConfigSource`) | qits-private, by wire alias |
 | the landing app's live stream, the events pages | `https://events.qits.<domain>` | the browser, over the tunnel |
 | `qits events`, `qits checkout-daemon` | `https://events.qits.<domain>` | workstation: the network-access companion; container: the VIP |
 | qits-agents-daemon | `https://events.qits.<domain>` | as for agents and projects, which are private too |
 
-Nothing on `qits-net` calls it: the public edge reads no events (qits-2773). A device without a
-tunnel cannot read the bus. Revert: delete the `exposure:` line; the service and its database move
-back to the public side, and the edge variants must go back to the public name.
+Nothing on `qits-net` calls it. A device without a tunnel cannot read the bus. Revert: delete the
+`exposure:` line; the service and its database move back to the public side.
 
 ## Direct ingress
 
-The service takes over what the edge does for it, with `qits-ingress-core` (qits-3260), so that
-later it can be reached without the edge. It is in its adoption step: the edge still owns
-`events.qits.<domain>`.
+The service does TLS, credentials and CORS itself, with `qits-ingress-core` (qits-3260), and since
+qits-3289 callers reach it directly: no edge sits in front of it.
 
 | `deployments.yml` | What happens |
 | --- | --- |
-| no `tls` key | As before: plain HTTP on 8080, no gate. The edge does TLS, credentials and CORS. |
-| `tls: wildcard` (now) | The deployer hands over the platform certificate (swarm secrets) and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. The library then turns on, at run time: TLS on 443, the gate on 443 and 8080, CORS for https pages under the domain (with credentials) and loopback pages (without), 421 for a TLS request to a name other than `events.qits.<domain>`, and a 5 s shutdown delay. A renewal redeploys the service (`certificate_reload: restart`). The edge still proxies to 8080 with the caller's bearer, which the gate accepts. |
-| `tls: wildcard` and `ingress: direct` | The cutover, a later release: qits-dns points the name at the service. Nothing changes inside the service. |
+| no `tls` key | Plain HTTP on 8080, no gate. Nothing does TLS, credentials or CORS for it. |
+| `tls: wildcard` (now) | The deployer hands over the platform certificate (swarm secrets) and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. The library then turns on, at run time: TLS on 443, the gate on 443 and 8080, CORS for https pages under the domain (with credentials) and loopback pages (without), 421 for a TLS request to a name other than `events.qits.<domain>`, and a 5 s shutdown delay. How a new certificate arrives is `certificate_reload` (`memory` now: fetched from qits-certificates without a redeploy). |
+| `tls: wildcard` and `ingress: direct` (now) | qits-dns points the name at the service. Nothing changes inside the service. |
 
-**What the gate accepts** (the same as the edge): `Bearer <JWT>` with audience `qits-platform`,
+**What the gate accepts**: `Bearer <JWT>` with audience `qits-platform`,
 `Bearer qits_tok_…` or `Basic <any>:qits_tok_…` (introspected at idp with this service's own idp
 client), `Basic oauth2:<JWT>`, and `Basic <client id>:<secret>` (spent at idp as a
 `client_credentials` grant). It hands each on as `Authorization: Bearer <JWT>`, and `quarkus-oidc`
@@ -389,29 +384,25 @@ cannot be reached, the answer is 503, not 401.
 **What this service declares, and why** (`application.properties`):
 
 - `qits.ingress.idp.url`: the gate dials idp by its wire alias, like the oidc tenant (exception E1,
-  qits-2160). Through the edge, the gate's key fetch would bring back the boot deadlock between the
-  edge's catch-up and this service. Move it to the public name once idp is direct.
+  qits-2160). Move it to the public name once idp is direct.
 - `qits.ingress.session-paths`: `/events/q/swagger-ui`, below it, and `/events/q/openapi`. A
-  person who opens swagger-ui in a browser holds the `qits-session` cookie and no bearer. The edge
-  lets that through only with a live session, and so does the gate. Nothing frames this page any
+  person who opens swagger-ui in a browser holds the `qits-session` cookie and no bearer. The gate
+  lets that through only with a live session. Nothing frames this page any
   more: the landing app's docs reader renders the OpenAPI document from the docs store. The
   session opens the page only; the API still needs a bearer. A browser without a session is sent
   to idp's login page.
 - `quarkus.websockets-next.server.supported-subprotocols=qits.bearer`: a browser WebSocket signs
   in by offering `qits.bearer, <token>`. The gate moves the token into `Authorization` and leaves
-  the marker, so the handshake must answer with it. Through the edge nothing changes: the edge
-  removes the marker before it proxies.
+  the marker, so the handshake must answer with it.
 - No anonymous paths: every other route already has `@RolesAllowed`.
 - No docker realm: this is not a registry.
 
-**Who calls, and with what** (read from the callers' code, 2026-12-07). Through the edge, each
-arrives on 8080 as `Authorization: Bearer <JWT>`. After the cutover, each reaches 443 in its own
+**Who calls, and with what** (read from the callers' code, 2026-12-07). Each reaches 443 in its own
 form:
 
 | Caller | Address | Credential |
 | --- | --- | --- |
 | Every service's eventstream jar (Java): socket `/events/stream`, `PUT` and `GET /events/api/events` | `https://events.qits.<domain>` | `Bearer <client-credentials JWT>`, `qits:system` |
-| qits-edge private variant: the same calls | `http://<env>-qits-events:8080` | the same |
 | qits-eventstream-golib (qits-githost-goservice): `PUT` and `GET /events/api/events` | `QITS_EVENTS_URL`, else `https://events.qits.<domain>` | the same |
 | Landing app DomainEvents: SSE `/events/api/stream`, read with `fetch()` | `https://events.qits.<domain>` | `Bearer <person JWT>`, from the landing page's origin |
 | `qits events`, the checkout follower: SSE `/events/api/stream`, `GET /events/api/events` | `https://events.qits.<domain>` | agent container: `Bearer qits_tok_…`; workstation: `Bearer <person JWT>`; MCP service: the caller's JWT |
@@ -454,7 +445,7 @@ resource contract; nothing about them is events-specific.
 `idp:client` is this application's own qits-idp service client, injected as
 `QITS_RESOURCE_IDP_URL` / `_CLIENT_ID` / `_CLIENT_SECRET`. The named oidc client
 `quarkus.oidc-client.qits` mints a bearer from it, which qits-telemetry-core attaches to every OTLP
-export: telemetry reaches qits-observability at its edge host, and the edge refuses an anonymous
+export: telemetry reaches qits-observability at its own host, which refuses an anonymous
 POST (epic qits-428). Off under `%dev` and `%test`.
 
 The triple has no fallback. An unconfigured `docker run` leaves the expressions unresolvable and the
@@ -468,8 +459,7 @@ token: audience `qits-platform`, roles from its `groups` claim, keys from idp's 
 (exception E1, `application.properties`). A request without one is anonymous, and every protected
 route refuses it with 401. No `X-Qits-*` header names a caller (qits-1338). See `AGENTS.md`.
 
-Behind the edge, the edge turns every credential form into a bearer first. With direct ingress the
-service does that itself; see "Direct ingress".
+The gate turns every credential form into a bearer first; see "Direct ingress".
 
 `qits:admin-agent` — an admin workspace's agent (qits-628 follow-up) — is admitted wherever
 `qits:admin` is. `qits:desk` — the delivery desk's token (qits-1596) — is admitted wherever

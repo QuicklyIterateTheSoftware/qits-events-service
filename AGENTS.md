@@ -82,7 +82,7 @@ Everything is served under this service's gateway segment — see the table in t
   plain GET on that path is a 404; `PackagedSurfaceIT` asserts both halves.
 - **A JAX-RS `@Path` follows `quarkus.rest.path`.** `EventStreamResource`, the event stream as
   Server-Sent Events, is `@Path("/stream")` on a JAX-RS resource, so it is served at
-  `/events/api/stream`: inside the edge's `routes: /events` with no change there.
+  `/events/api/stream`: inside the service's `routes: /events` with no change there.
 
 The segment is spelled in `quarkus.rest.path`, `quarkus.http.non-application-root-path`, the
 socket's literal, and `routes:` in `.config/qits/deployments.yml`. They move together.
@@ -92,12 +92,12 @@ socket's literal, and `routes:` in `.config/qits/deployments.yml`. They move tog
 Two ways in. Both end in one `SecurityIdentity`, and Jakarta `@RolesAllowed` decides for both:
 
 - **Forward-auth headers** — `X-Qits-User` / `X-Qits-Roles`, read by qits-auth-core's
-  `ForwardAuthMechanism`. A browser session gets them from the edge. An in-network caller on
+  `ForwardAuthMechanism`. An in-network caller on
   `qits-private` (every sibling's eventstream jar, CI) sends them itself, with no token.
 - **A person's bearer token** — a person's command-line tool (`qits`, idp client `qits-cli`) calls
-  through the edge with that person's token from qits-platform-idp. The edge strips every
-  `X-Qits-*` header from a request that carries a Bearer or Basic credential and injects none, so
-  headers cannot carry that person. `quarkus-oidc` validates the token (signature, issuer, and an
+  this service's own host with that person's token from qits-platform-idp. The ingress gate drops
+  every `X-Qits-*` header unless the caller presents a `qits:system` JWT, so headers cannot carry
+  that person. `quarkus-oidc` validates the token (signature, issuer, and an
   `aud` that holds `qits-platform`, the one platform-wide audience every token qits-platform-idp
   mints carries), and its `groups` claim becomes the roles. The issuer is
   `quarkus.oidc.token.issuer=https://idp.qits.${QITS_DOMAIN}`, the public name the idp stamps
@@ -114,9 +114,10 @@ The OIDC tenant is **on by default** and needs no deploy config: it requires not
 secret. It is not behind `qits.auth.machine.required`, which the deployer does not set for this
 service. `%dev` and `%test` turn it off, because neither has an idp.
 
-**The tenant reaches the idp at its wire alias, not its edge host** (exception E1, qits-1403,
-qits-2160): the edge's readiness waits on catching up from this service, so a token check through
-the edge deadlocked both at boot (outage 2026-11-12). `auth-server-url` is
+**The tenant reaches the idp at its wire alias, not its public host** (exception E1, qits-1403,
+qits-2160): the retired edge's readiness waited on catching up from this service, so a token check
+through the edge deadlocked both at boot (outage 2026-11-12). No edge stands in front of idp now.
+`auth-server-url` is
 `http://${QITS_ENVIRONMENT:dev}-qits-idp:8080/idp` with discovery off and `jwks-path=jwks`;
 `security/ShippedOidcTenantTest` pins the shipped lines.
 
@@ -156,8 +157,8 @@ them; the duplication is the decision, not an oversight.
 
 ## The bus
 
-**It is private** (qits-2739): on `qits-private` only, served by the private and overlay edges,
-with its database on the private Postgres. The callers, and how each reaches it, are in README
+**It is private** (qits-2739): on `qits-private` only, serving its own host, with its database on
+the private Postgres. The callers, and how each reaches it, are in README
 "Where it runs" and in the comment above `exposure:` in `.config/qits/deployments.yml`. Keep the
 idp alias (exception E1 above): qits-idp's alias resolves on `qits-private` too. Never point a
 caller on `qits-net` at this service; nothing there can reach the tunnel address.
@@ -595,8 +596,8 @@ handler, on the same exporter as traces and metrics. Nothing in this service's o
 work and nothing should — the extension **is** the logging library.
 
 **The exporters are qits-telemetry-core's, not Quarkus' own** (epic qits-428). The receiver is
-reached at its edge host, `https://observability.qits.<QITS_DOMAIN>/observability/api/otel` (the
-module's default for `qits.telemetry.endpoint`), and the edge refuses an anonymous POST there, so
+reached at its own host, `https://observability.qits.<QITS_DOMAIN>/observability/api/otel` (the
+module's default for `qits.telemetry.endpoint`), and its gate refuses an anonymous POST there, so
 the module's CDI exporters attach this service's own bearer — the named oidc client
 `quarkus.oidc-client.qits`, minted by client credentials from the `idp:client` resource in
 `.config/qits/deployments.yml` — on every export. `qits.observability.url` and
