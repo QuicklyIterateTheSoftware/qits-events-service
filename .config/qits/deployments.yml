@@ -24,14 +24,7 @@ memory: 512m
 
 routes: /events
 
-# WHERE THE EDGE APPEARS THIS APPLICATION IN THE SIDEBAR. One entry per slot: `platform` is the
-# project-scoped group, and this is the first row in it. The label and the position are the whole
-# statement — the host is derived from the application name (`qits-events` minus its `qits-` prefix
-# is `events`), so there is no `host:` line to keep in step with anything.
-#
-# This replaces `navigation: Events:6`, the flat list every application shared. The old key still
-# parses — a spec is read at the built sha, so it can never become unknown — and maps to
-# `system.Events`, which is the wrong group for a service whose pages are about one project.
+# No sidebar draws navigation entries any more: the navigation left @qits/ui-components (qits-3261).
 navigation-entries: platform.Events:1
 
 # THE STORE, DECLARED RATHER THAN CONFIGURED. This service's log is PostgreSQL, and the line below
@@ -53,21 +46,19 @@ navigation-entries: platform.Events:1
 # stores the secret the way it stores the database password, and injects QITS_RESOURCE_IDP_URL,
 # QITS_RESOURCE_IDP_CLIENT_ID and QITS_RESOURCE_IDP_CLIENT_SECRET, which the `qits` oidc client in
 # application.properties reads. It is the bearer qits-telemetry-core attaches to every OTLP export,
-# now that this service ships its telemetry to qits-observability's edge host, where the edge
-# refuses an anonymous request (epic qits-428).
+# now that this service ships its telemetry to qits-observability's own host,
+# observability.qits.<domain>, whose gate refuses an anonymous request (epic qits-428).
 resources: postgresql:db, idp:client
 
 # Where the browsable API document lives: swagger-ui under this service's non-application
-# root, which sits under the primary route above. The shell's Api Docs viewer reads it off
-# /main-navigation and frames it for this repository.
+# root, which sits under the primary route above.
 api-docs: /events/q/swagger-ui
 
 # PRIVATE (qits-2739, umbrella qits-2737): on qits-private only, reached directly at its own address
 # through the WireGuard gateway or the qits-private overlay. A service sits on exactly one
 # network (qits-2174). This one replaces the transitional `exposure: both` (qits-2819). It stayed
-# public longest because every public service and both public edges consumed it (qits-1980); they
-# have moved first (qits-2738, qits-2740, qits-2742, qits-2743), and the public edge reads no events
-# since qits-2773.
+# public longest because most of its callers were public (qits-1980); they moved first (qits-2738,
+# qits-2740, qits-2742, qits-2743).
 #
 # THE CALLERS, and how each reaches it now:
 #   - every service with the eventstream jar (agents, ci, containers, deployments, githost,
@@ -124,6 +115,5 @@ exposure: private
 tls: wildcard
 # DIRECT (qits-3289): callers reach this service directly, at its own address on the private
 # network, through the WireGuard gateway or from the overlay. The edges no longer serve the name.
-# Back to the edge: remove this line and release.
 ingress: direct
 certificate_reload: memory
